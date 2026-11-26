@@ -580,6 +580,9 @@ var STATE = {
   mod4:{ filas:null, plantilla:undefined, importe:null, editando:null, sinGuardar:false, empresa:"", q:"", plegados:{}, madreAbierta:false,
          alta:{ abierta:false, empresa:"", cuenta:"", nombre:"", banco:"", error:"" }, pagos:null, descargas:{}, errorForm:"", fotos:[], bandeja:[], minis:{}, leyendo:false,
          form:{ empresa:"", benef:"", factura:"", monto:"", todas:false } },
+  mod5:{ filas:null, generadas:null, madreAbierta:false, sinGuardar:false, importe:null, impEmpresa:"", errorGen:"",
+         alta:{ empresa:"", ruc:"", entidad:"", cuenta:"", ruta:"", persona:"", monto:"", tipo:"52", error:"" },
+         gen:{ empresa:"", q:(new Date().getDate()<=15?1:2), mes:new Date().getMonth(), anio:new Date().getFullYear(), ajustes:{} } },
   parsed:{},
   // Ventana de 7 DÍAS HÁBILES del banco (ver distanciaBancaria): cubre el rezago real con el que el banco
   // acredita sin que un feriado largo lo distorsione. Medido contra enero y febrero de 2026, subirla de 3
@@ -612,7 +615,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.11.17";
+var APP_VERSION = "2026.11.18";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -9356,11 +9359,542 @@ function ppBindLector(area){
   });
 }
 
+/* ==========================================================================
+   Módulo 5 — Plantilla de pagos Banistmo: retenciones de planilla
+   ==========================================================================
+   Arma el archivo que se sube a la banca en línea de Banistmo para pagar las retenciones de planilla
+   (préstamos, seguros, ahorro) de cada empresa. El formato lo dio Diba (26-nov-2026), con el archivo
+   real «RETENCION DE BLVD OCT 28.csv»:
+
+       14786461643314;PRESTA PANAMA;345000000000;71;135;22;OCTUBRE ARELYS SALDANA
+       └──── RUC ───┘ └─ entidad ─┘ └─ cuenta ─┘ └ruta┘└monto┘└tipo┘└─ descripción ─┘
+
+   - Separado por «;», siete campos, UTF-8 CON BOM, líneas CRLF y salto al final (distinto del .txt de STG).
+   - El monto sin ceros de relleno: 135, 73.5, 157.46.
+   - Ruta = código ACH del banco que recibe (71 Banco General, 770 Caja de Ahorros, 13 Banco Nacional,
+     26 Banistmo, 1494 St. Georges, 1588 Banesco). Tipo: 22 cuenta corriente, 32 ahorros, 52 préstamo.
+   - La descripción lleva el período: los préstamos bancarios se retienen en las dos quincenas
+     («PRI DE OCT RUTH SAONA», «SEG DE OCT RUTH SAONA»); PRESTA PANAMA, ECASESO y los demás una vez al
+     mes, en la segunda («OCTUBRE ARELYS SALDANA»). Hasta 30 caracteres: la más larga del archivo real.
+   - Los montos bancarios se repiten de un mes a otro, así que la plantilla guarda el monto habitual y se
+     corrige en pantalla antes de bajar el archivo cuando cambia (ECASESO).
+   Dentro de claude.ai la plantilla vive en la base compartida de la página, igual que la de STG:
+       retenciones/<empresa>   { empresa, orden, filas:[{id,ruc,entidad,cuenta,ruta,tipo,persona,monto,frecuencia,noUsar}] }
+       retgen/<empresa>-<AAAA>-<MM>-q<1|2>   el registro de que ese archivo ya se bajó
+   Como página suelta, todo queda en el navegador (claves retencionesBanistmoMod5 / retgenMod5). */
+var RB_KEY = "retencionesBanistmoMod5", RB_GEN_KEY = "retgenMod5";
+var RB_RUTAS = { "71":"BANCO GENERAL", "770":"CAJA DE AHORROS", "13":"BANCO NACIONAL", "26":"BANISTMO", "1494":"ST. GEORGES", "1588":"BANESCO" };
+var RB_TIPOS = { "22":"Cuenta corriente", "32":"Cuenta de ahorros", "52":"Préstamo" };
+var RB_MES3 = ["ENE","FEB","MAR","ABR","MAY","JUN","JUL","AGO","SEP","OCT","NOV","DIC"];
+var RB_DESC_MAX = 30;
+var RB_MES_RE = /\b(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|SETIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)\b/;
+
+// Un texto como va al archivo: mayúsculas sin tildes ni Ñ (el archivo real escribe PENA, NUNEZ) y sin «;»
+// ni comillas, que partirían el campo.
+function rbTexto(s){ return ppMayus(String(s===null||s===undefined?"":s).replace(/[;"]/g," ")); }
+function rbId(){ return "r"+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
+function rbClave(f){ return f.cuenta+"|"+rbTexto(f.persona); }
+// El monto como lo escribe el archivo de Banistmo: 135, 73.5, 157.46. Estricto como en STG: lo que no se
+// entiende no se redondea ni se arregla.
+function rbMontoBanco(v){ var t = ppMontoArchivo(v); return t ? String(parseFloat(t)) : null; }
+
+/* Lee una línea «ruc;entidad;cuenta;ruta;monto;tipo;descripción» → { fila } o { error }. */
+function rbParsearLinea(linea){
+  var c = String(linea).split(";");
+  if(c.length!==7) return { error:"tiene "+c.length+" campos y se esperan 7 (ruc;entidad;cuenta;ruta;monto;tipo;descripción)" };
+  var ruc = ppMayus(c[0]).replace(/[^A-Z0-9]/g,""), entidad = rbTexto(c[1]), cuenta = String(c[2]).replace(/[\s-]/g,""),
+      ruta = String(c[3]).trim(), montoTxt = String(c[4]).trim(), tipo = String(c[5]).trim(), persona = rbTexto(c[6]);
+  if(!ruc) return { error:"no trae RUC o cédula" };
+  if(!entidad) return { error:"no trae el nombre de la entidad" };
+  if(!/^\d{4,}$/.test(cuenta)) return { error:"la cuenta «"+c[2]+"» no es un número" };
+  if(!/^\d+$/.test(ruta)) return { error:"el código de banco «"+c[3]+"» no es un número" };
+  if(!RB_TIPOS[tipo]) return { error:"el tipo de pago «"+c[5]+"» no es 22, 32 ni 52" };
+  var monto = "";
+  if(montoTxt){ monto = ppMontoArchivo(montoTxt); if(!monto) return { error:"el monto «"+montoTxt+"» no se entiende" }; }
+  return { fila:{ ruc:ruc, entidad:entidad, cuenta:cuenta, ruta:ruta, tipo:tipo, persona:persona, monto:monto,
+                  // Los préstamos bancarios se retienen las dos quincenas; lo demás, una vez al mes.
+                  frecuencia: tipo==="52" ? "quincenal" : "mensual", noUsar:false } };
+}
+/* Lee un archivo de retenciones. Una línea sin «;» es el nombre de la empresa (como en las plantillas de
+   STG); las líneas antes de cualquier encabezado son de `empresa`, la que se eligió al importar. */
+function rbParsearArchivo(texto, empresa){
+  var actual = rbTexto(empresa), filas = [], errores = [];
+  String(texto||"").replace(/^﻿/,"").split(/\r?\n/).forEach(function(l, i){
+    if(!l.trim()) return;
+    if(l.indexOf(";")===-1){ actual = rbTexto(l); return; }
+    if(!actual){ errores.push({ linea:i+1, motivo:"no se sabe de qué empresa es: elegí la empresa antes de importar o poné su nombre en una línea encima" }); return; }
+    var r = rbParsearLinea(l);
+    if(r.error){ errores.push({ linea:i+1, motivo:r.error }); return; }
+    r.fila.empresa = actual; r.fila.id = rbId();
+    filas.push(r.fila);
+  });
+  return { filas:filas, errores:errores };
+}
+// Suma, no pisa: una línea que ya está (misma empresa, cuenta y persona) queda como está.
+function rbSumarFilas(actuales, nuevas){
+  var ya = {}, r = { nuevas:0, repetidas:0 };
+  actuales.forEach(function(f){ ya[f.empresa+"|"+rbClave(f)] = 1; });
+  nuevas.forEach(function(f){
+    var k = f.empresa+"|"+rbClave(f);
+    if(ya[k]){ r.repetidas++; return; }
+    ya[k] = 1; actuales.push(f); r.nuevas++;
+  });
+  return r;
+}
+/* Lo que hay que mirar en la plantilla. «diff» bloquea la línea al generar; «aviso» se muestra y no bloquea. */
+function rbControles(filas){
+  var out = [], porCuenta = {};
+  filas.forEach(function(f){
+    if(f.noUsar) return;
+    if(!RB_RUTAS[f.ruta]) out.push({ clase:"aviso", id:f.id, empresa:f.empresa, texto:"El código de banco "+f.ruta+" no es uno de los que ya se usan ("+Object.keys(RB_RUTAS).join(", ")+"). Confirmá que es el del banco de "+f.entidad+"." });
+    if(!f.persona) out.push({ clase:"aviso", id:f.id, empresa:f.empresa, texto:"Una línea de "+f.entidad+" no dice de quién es la retención." });
+    if(!f.monto) out.push({ clase:"aviso", id:f.id, empresa:f.empresa, texto:"La retención de "+(f.persona||f.entidad)+" no tiene monto habitual: hay que ponerlo al generar." });
+    if(f.tipo==="52"){ var k = f.ruta+"|"+f.cuenta; (porCuenta[k] = porCuenta[k] || []).push(f); }
+  });
+  // Un préstamo es de una sola persona. PRESTA PANAMA o ECASESO cobran lo de varias en una cuenta, pero
+  // esos van como cuenta corriente (22), no como préstamo: con 52 la misma cuenta para dos personas es un
+  // error de digitación (RUTH SAONA y JOSE SANDOVAL, 26-nov-2026).
+  Object.keys(porCuenta).forEach(function(k){
+    var fs = porCuenta[k], personas = [];
+    fs.forEach(function(f){ if(personas.indexOf(f.persona)===-1) personas.push(f.persona); });
+    if(personas.length<2) return;
+    fs.forEach(function(f){
+      out.push({ clase:"diff", id:f.id, empresa:f.empresa, texto:"El préstamo "+f.cuenta+" de "+f.entidad+" figura para "+personas.join(" y ")+". Un préstamo es de una sola persona: corregí la cuenta que está mal." });
+    });
+  });
+  return out;
+}
+/* La descripción de una retención en un período. `mes` es 0–11, `q` 1 o 2. */
+function rbDescripcion(f, q, mes){
+  var base = rbTexto(f.persona), largo = ppMayus(PP_MESES[mes]);
+  var t;
+  if(f.frecuencia==="quincenal") t = (q===1 ? "PRI" : "SEG")+" DE "+RB_MES3[mes]+(base ? " "+base : "");
+  else if(RB_MES_RE.test(base)) t = base.replace(RB_MES_RE, largo);   // «AHORRO DE OCTUBRE» → «AHORRO DE NOVIEMBRE»
+  else t = largo+(base ? " "+base : "");
+  return t.slice(0, RB_DESC_MAX).trim();
+}
+/* Las retenciones de una empresa que van en un período, con lo que se corrigió en pantalla (`ajustes`,
+   por id de línea: { monto, desc, fuera }). → [{ fila, monto, desc, incluida, problemas:[…] }] */
+function rbLineasDelPeriodo(filas, empresa, q, mes, ajustes, controles){
+  var bloqueadas = {};
+  (controles||[]).forEach(function(h){ if(h.clase==="diff") bloqueadas[h.id] = h.texto; });
+  ajustes = ajustes || {};
+  return filas.filter(function(f){ return f.empresa===empresa && !f.noUsar && (f.frecuencia==="quincenal" || q===2); }).map(function(f){
+    var a = ajustes[f.id] || {}, monto = a.monto!==undefined ? a.monto : f.monto, desc = a.desc!==undefined ? rbTexto(a.desc) : rbDescripcion(f, q, mes);
+    var pr = [];
+    if(!rbMontoBanco(monto)) pr.push(monto ? "El monto «"+monto+"» no se entiende: escribilo como 1234.56" : "Falta el monto");
+    if(!desc) pr.push("Falta la descripción");
+    else if(desc.length>RB_DESC_MAX) pr.push("La descripción pasa de "+RB_DESC_MAX+" caracteres");
+    if(bloqueadas[f.id]) pr.push(bloqueadas[f.id]);
+    return { fila:f, monto:monto, desc:desc, incluida:!a.fuera, problemas:pr };
+  });
+}
+function rbLinea(f, monto, desc){
+  return [f.ruc, f.entidad, f.cuenta, f.ruta, rbMontoBanco(monto), f.tipo, desc].join(";");
+}
+// El archivo, o null si alguna línea incluida tiene un problema: acá un error es plata mal enviada.
+function rbArchivo(lineas){
+  var van = lineas.filter(function(l){ return l.incluida; });
+  if(!van.length || van.some(function(l){ return l.problemas.length; })) return null;
+  return "﻿" + van.map(function(l){ return rbLinea(l.fila, l.monto, l.desc); }).join("\r\n") + "\r\n";
+}
+function rbTotal(lineas){
+  return lineas.filter(function(l){ return l.incluida && rbMontoBanco(l.monto); })
+    .reduce(function(s, l){ return s + Math.round(parseFloat(rbMontoBanco(l.monto))*100); }, 0)/100;
+}
+// «RETENCION DE BLVD OCT 28.csv»: la empresa y el día en que se genera.
+function rbNombreArchivo(empresa, fecha){
+  return "RETENCION DE "+rbTexto(empresa)+" "+RB_MES3[fecha.getMonth()]+" "+fecha.getDate()+".csv";
+}
+function rbIdPeriodo(empresa, anio, mes, q){ return ppSlug(empresa)+"-"+anio+"-"+("0"+(mes+1)).slice(-2)+"-q"+q; }
+// El respaldo de la plantilla en el mismo formato con que se importa: la empresa en una línea y debajo sus
+// retenciones, con la persona como descripción y el monto habitual. Reimportarlo deja todo igual.
+function rbPlantillaComoTexto(filas){
+  var por = {}, orden = [];
+  filas.forEach(function(f){ if(!por[f.empresa]){ por[f.empresa] = []; orden.push(f.empresa); } por[f.empresa].push(f); });
+  var lineas = [];
+  orden.forEach(function(e){
+    lineas.push(e);
+    por[e].forEach(function(f){ lineas.push([f.ruc, f.entidad, f.cuenta, f.ruta, f.monto ? rbMontoBanco(f.monto) : "", f.tipo, f.persona].join(";")); });
+  });
+  return "﻿" + lineas.join("\r\n") + "\r\n";
+}
+function rbFilaGuardable(f){
+  return { id:String(f.id), ruc:String(f.ruc||""), entidad:String(f.entidad||""), cuenta:String(f.cuenta||""), ruta:String(f.ruta||""),
+           tipo:String(f.tipo||""), persona:String(f.persona||""), monto:String(f.monto||""),
+           frecuencia: f.frecuencia==="quincenal" ? "quincenal" : "mensual", noUsar:f.noUsar===true };
+}
+// Una fila que llega de la base es dato de afuera: sin cuenta numérica, sin RUC o con un tipo que no
+// existe no entra.
+function rbFilaValida(f, empresa){
+  if(!f || !/^\d{4,}$/.test(String(f.cuenta||"")) || !/^[A-Z0-9]+$/.test(String(f.ruc||"")) || !RB_TIPOS[String(f.tipo||"")] || !/^\d+$/.test(String(f.ruta||""))) return null;
+  var g = rbFilaGuardable(f);
+  g.entidad = rbTexto(g.entidad); g.persona = rbTexto(g.persona); g.empresa = empresa;
+  if(g.monto && !ppMontoArchivo(g.monto)) g.monto = "";
+  return g.entidad ? g : null;
+}
+
+/* ---- Dónde se guarda: la base compartida de la página, o este navegador ----
+   Mismas reglas que la base del módulo de STG: nada se escribe antes de haber recibido la base, y lo que
+   llega de la base reemplaza lo local. */
+var RB_BASE = null;
+function rbBaseReiniciar(){
+  RB_BASE = { iniciada:false, estado:"local", db:null, listo:{ retenciones:false, retgen:false }, sinc:{ retenciones:{} }, orden:{}, cola:{}, error:"" };
+}
+rbBaseReiniciar();
+function rbCompartida(){ return RB_BASE.estado==="compartida"; }
+function rbBaseLista(){ return RB_BASE.estado==="local" || (rbCompartida() && RB_BASE.listo.retenciones && RB_BASE.listo.retgen); }
+function rbFilas(){
+  var m = STATE.mod5;
+  if(m.filas===null){
+    var g = leerPrefs()[RB_KEY];
+    m.filas = (Array.isArray(g) ? g : []).map(function(f){ return f && rbFilaValida(f, rbTexto(f.empresa)); }).filter(function(f){ return f && f.empresa; });
+  }
+  return m.filas;
+}
+function rbGeneradas(){
+  var m = STATE.mod5;
+  if(m.generadas===null){ var g = leerPrefs()[RB_GEN_KEY]; m.generadas = (g && typeof g==="object") ? g : {}; }
+  return m.generadas;
+}
+function rbDocsDePlantilla(filas){
+  var B = RB_BASE, por = {}, empresas = [], docs = {}, max = -1;
+  Object.keys(B.orden).forEach(function(k){ if(B.orden[k]>max) max = B.orden[k]; });
+  filas.forEach(function(f){
+    if(!por[f.empresa]){ por[f.empresa] = []; empresas.push(f.empresa); }
+    por[f.empresa].push(rbFilaGuardable(f));
+  });
+  empresas.forEach(function(e){
+    var s = ppSlug(e);
+    if(B.orden[s]===undefined) B.orden[s] = ++max;
+    docs[s] = { empresa:e, orden:B.orden[s], filas:por[e] };
+  });
+  return docs;
+}
+function rbEscribir(ruta, datos){
+  var B = RB_BASE;
+  B.cola[ruta] = (B.cola[ruta] || Promise.resolve()).then(function(){
+    var ref = B.db.doc(ruta);
+    return datos===null ? ref.delete() : ref.set(datos);
+  }).then(null, function(err){
+    B.error = "No se pudo guardar un cambio en la base compartida"+(err && err.code ? " ("+err.code+")" : "")+". Recargá la página para ver cómo quedó.";
+    rbAlCambiarBase();
+  });
+  return B.cola[ruta];
+}
+function rbGuardarFilas(){
+  var B = RB_BASE, filas = rbFilas();
+  if(rbCompartida()){
+    if(!B.listo.retenciones) return;
+    var docs = rbDocsDePlantilla(filas), sinc = B.sinc.retenciones;
+    Object.keys(docs).forEach(function(id){
+      var j = JSON.stringify(docs[id]);
+      if(sinc[id]===j) return;
+      sinc[id] = j; rbEscribir("retenciones/"+id, JSON.parse(j));
+    });
+    Object.keys(sinc).forEach(function(id){
+      if(Object.prototype.hasOwnProperty.call(docs, id)) return;
+      delete sinc[id]; rbEscribir("retenciones/"+id, null);
+    });
+    return;
+  }
+  guardarPref(RB_KEY, filas.map(function(f){ var g = rbFilaGuardable(f); g.empresa = f.empresa; return g; }));
+  var g = leerPrefs()[RB_KEY];
+  STATE.mod5.sinGuardar = !(Array.isArray(g) && g.length===filas.length);
+}
+function rbAnotarGenerada(id, reg){
+  rbGeneradas()[id] = reg;
+  if(rbCompartida()) return rbEscribir("retgen/"+id, reg);
+  guardarPref(RB_GEN_KEY, rbGeneradas());
+  return Promise.resolve();
+}
+function rbAlCambiarBase(){
+  if(STATE.view!=="modulo5") return;
+  if(ppEnEdicion()){
+    RB_BASE.redibujoPendiente = true;
+    if(!RB_BASE.escuchaFoco && typeof document.addEventListener==="function"){
+      RB_BASE.escuchaFoco = true;
+      document.addEventListener("focusout", function(){
+        setTimeout(function(){ if(RB_BASE.redibujoPendiente && !ppEnEdicion()){ RB_BASE.redibujoPendiente = false; rbRedibujar(); } }, 80);
+      });
+    }
+    return;
+  }
+  RB_BASE.redibujoPendiente = false;
+  rbRedibujar();
+}
+function rbAlLlegarRetenciones(snap){
+  var B = RB_BASE, docs = [], filas = [];
+  snap.docs.forEach(function(d){
+    var x = d.data();
+    if(x && typeof x.empresa==="string" && rbTexto(x.empresa) && Array.isArray(x.filas)) docs.push({ id:d.id, x:x });
+  });
+  docs.sort(function(a,b){ return ((Number(a.x.orden)||0)-(Number(b.x.orden)||0)) || (a.id<b.id ? -1 : 1); });
+  B.orden = {};
+  docs.forEach(function(d){
+    var emp = rbTexto(d.x.empresa);
+    B.orden[ppSlug(emp)] = Number(d.x.orden)||0;
+    d.x.filas.forEach(function(f){ var g = rbFilaValida(f, emp); if(g){ filas.push(g); d.validas = true; } });
+  });
+  STATE.mod5.filas = filas;
+  // Solo se toman como propios los documentos con alguna línea válida: uno que llegó sin ninguna no se
+  // borra al primer cambio de otra empresa (se perdería sin que nadie lo vea). Un documento con otro id
+  // que el de su empresa se reescribe con el suyo al primer cambio.
+  var canon = rbDocsDePlantilla(filas); B.sinc.retenciones = {};
+  docs.forEach(function(d){ if(d.validas) B.sinc.retenciones[d.id] = canon[d.id] ? JSON.stringify(canon[d.id]) : ""; });
+  if(!snap.metadata || snap.metadata.fromCache!==true) B.listo.retenciones = true;
+  rbAlCambiarBase();
+}
+function rbAlLlegarGeneradas(snap){
+  var g = {};
+  snap.docs.forEach(function(d){
+    var x = d.data();
+    if(x && typeof x==="object") g[d.id] = { fecha:ppLimpio(x.fecha||"").slice(0,40), total:Number(x.total)||0, lineas:Number(x.lineas)||0, archivo:ppLimpio(x.archivo||"").slice(0,120) };
+  });
+  STATE.mod5.generadas = g;
+  if(!snap.metadata || snap.metadata.fromCache!==true) RB_BASE.listo.retgen = true;
+  rbAlCambiarBase();
+}
+function rbIniciarBase(){
+  var B = RB_BASE, m = STATE.mod5;
+  if(B.iniciada) return;
+  B.iniciada = true;
+  var c = typeof window!=="undefined" ? window.claude : null;
+  if(!c || typeof c.use!=="function"){ B.estado = "local"; return; }
+  B.estado = "conectando"; m.filas = []; m.generadas = {};
+  function aLocal(){ B.estado = "local"; m.filas = null; m.generadas = null; rbAlCambiarBase(); }
+  c.use("db").then(function(db){
+    if(!db){ aLocal(); return; }
+    B.db = db; B.estado = "compartida";
+    db.collection("retenciones").onSnapshot(rbAlLlegarRetenciones, function(err){ B.error = "Se perdió la conexión con la base compartida"+(err && err.code ? " ("+err.code+")" : "")+". Recargá la página."; rbAlCambiarBase(); });
+    db.collection("retgen").onSnapshot(rbAlLlegarGeneradas, function(){});
+    rbAlCambiarBase();
+  }, aLocal);
+}
+
+/* ---- Pantalla ---- */
+function rbRedibujar(){
+  var y = (typeof window!=="undefined" && typeof window.scrollY==="number") ? window.scrollY : null;
+  renderModulo5();
+  if(y!==null && typeof window.scrollTo==="function") window.scrollTo(0, y);
+}
+function rbEmpresas(filas){
+  var e = [];
+  filas.forEach(function(f){ if(e.indexOf(f.empresa)===-1) e.push(f.empresa); });
+  return e;
+}
+function rbAtr(s){ return esc(String(s===null||s===undefined?"":s)).replace(/"/g,"&quot;"); }
+function rbOpciones(obj, sel){
+  return Object.keys(obj).map(function(k){ return '<option value="'+k+'"'+(k===sel?' selected':'')+'>'+k+' · '+esc(obj[k])+'</option>'; }).join("");
+}
+function rbGenerarHtml(filas, controles){
+  var m = STATE.mod5, g = m.gen, empresas = rbEmpresas(filas);
+  if(!empresas.length) return '<div class="stage"><h3><span class="tag">RETENCIONES</span> Generar el archivo</h3><div class="empty-skip">Cargá primero la plantilla de retenciones (abajo).</div></div>';
+  if(empresas.indexOf(g.empresa)===-1) g.empresa = empresas[0];
+  var lineas = rbLineasDelPeriodo(filas, g.empresa, g.q, g.mes, g.ajustes[g.empresa+"|"+g.anio+"|"+g.mes+"|"+g.q], controles);
+  var archivo = rbArchivo(lineas), total = rbTotal(lineas), van = lineas.filter(function(l){ return l.incluida; });
+  var idp = rbIdPeriodo(g.empresa, g.anio, g.mes, g.q), ya = rbGeneradas()[idp];
+  var malas = van.filter(function(l){ return l.problemas.length; }).length;
+  return '<div class="stage"><h3><span class="tag">RETENCIONES</span> Generar el archivo para Banistmo</h3>' +
+    '<p class="desc">Elegí la empresa y la quincena. Los préstamos bancarios van en las dos quincenas; lo mensual (PRESTA PANAMA, ECASESO, …) solo en la segunda. Si un monto cambió este mes, corregilo acá: la plantilla no se toca.</p>' +
+    '<div class="pp-filtros">' +
+      '<select class="cg-inp" id="rbEmpresa">'+empresas.map(function(e){ return '<option'+(e===g.empresa?' selected':'')+'>'+esc(e)+'</option>'; }).join("")+'</select>' +
+      '<select class="cg-inp" id="rbQ"><option value="1"'+(g.q===1?' selected':'')+'>1ª quincena</option><option value="2"'+(g.q===2?' selected':'')+'>2ª quincena</option></select>' +
+      '<select class="cg-inp" id="rbMes">'+PP_MESES.map(function(n, i){ return '<option value="'+i+'"'+(i===g.mes?' selected':'')+'>'+n+'</option>'; }).join("")+'</select>' +
+      '<input class="cg-inp" id="rbAnio" type="number" min="2020" max="2100" value="'+g.anio+'" style="width:90px;flex:none">' +
+    '</div>' +
+    (ya ? '<div class="pp-copia">⚠ Este archivo ya se descargó el <b>'+esc(ya.fecha)+'</b> ('+ya.lineas+' líneas por B/ '+fmt(ya.total)+'). Si ya se subió al banco, no lo subas de nuevo.</div>' : '') +
+    (lineas.length ? '<table class="ret-tabla pp-tabla"><thead><tr><th></th><th>Entidad</th><th>Banco · tipo</th><th>Descripción</th><th style="text-align:right">Monto</th></tr></thead><tbody>' +
+      lineas.map(function(l){
+        var f = l.fila;
+        return '<tr'+(l.incluida?'':' class="pp-fila-bloq"')+'><td><input type="checkbox" class="rb-incl" data-id="'+f.id+'"'+(l.incluida?' checked':'')+' title="Incluir en el archivo"></td>' +
+          '<td>'+esc(f.entidad)+'<div class="cg-note">RUC '+esc(f.ruc)+' · cta <span class="pp-cta">'+esc(f.cuenta)+'</span></div></td>' +
+          '<td>'+esc(RB_RUTAS[f.ruta]||("código "+f.ruta))+' · '+esc(RB_TIPOS[f.tipo]||f.tipo)+'</td>' +
+          '<td><input class="cg-inp rb-aj" data-id="'+f.id+'" data-f="desc" maxlength="'+RB_DESC_MAX+'" value="'+rbAtr(l.desc)+'" style="width:100%;min-width:220px;text-align:left"></td>' +
+          '<td style="text-align:right"><input class="cg-inp rb-aj" data-id="'+f.id+'" data-f="monto" value="'+rbAtr(l.monto)+'" style="width:95px"></td></tr>' +
+          (l.incluida && l.problemas.length ? '<tr><td></td><td colspan="4"><div class="pp-error" style="margin:0">'+l.problemas.map(esc).join("<br>")+'</div></td></tr>' : '');
+      }).join("") +
+      '</tbody><tfoot><tr><td></td><td colspan="3"><b>'+van.length+' líneas</b></td><td style="text-align:right"><b>B/ '+fmt(total)+'</b></td></tr></tfoot></table>'
+      : '<div class="empty-skip">'+esc(g.empresa)+' no tiene retenciones para la '+(g.q===1?'1ª':'2ª')+' quincena.</div>') +
+    (m.errorGen ? '<div class="pp-error">'+esc(m.errorGen)+'</div>' : '') +
+    '<div class="pp-acciones"><button class="btn-export" id="rbBajar"'+(archivo?'':' disabled')+'>Descargar '+esc(rbNombreArchivo(g.empresa, new Date()))+'</button>' +
+      (malas ? '<span class="cg-note"> '+malas+' línea(s) con problemas: corregilas o sacalas del archivo.</span>' : '') + '</div>' +
+    '</div>';
+}
+function rbPlantillaHtml(filas, controles){
+  var m = STATE.mod5, empresas = rbEmpresas(filas), hay = filas.length>0, abierta = m.madreAbierta || !hay;
+  var porResolver = controles.filter(function(h){ return h.clase==="diff"; }).length;
+  var porId = {};
+  controles.forEach(function(h){ (porId[h.id] = porId[h.id] || []).push(h); });
+  var a = m.alta, imp = m.importe;
+  return '<div class="step-block pp-madre'+(abierta?'':' plegado')+'">' +
+    '<div class="step-head" id="rbMadreHead" role="button" tabindex="0" aria-expanded="'+(abierta?"true":"false")+'">' +
+      '<div class="lado"><span class="chev">▼</span><h4>Plantilla de retenciones · '+(abierta?'agregar, editar o importar':'desplegar para editar')+'</h4></div>' +
+      '<span class="count">'+(hay ? filas.length+' retenciones · '+empresas.length+' empresas'+(porResolver?' · '+porResolver+' por resolver':'') : 'sin cargar')+'</span></div>' +
+    '<div class="step-body"><div class="pp-madre-carga">' +
+      '<p class="desc">Importá un <b>.csv</b> con el formato de Banistmo (<b>ruc;entidad;cuenta;ruta;monto;tipo;persona</b>). Si el archivo no trae el nombre de la empresa en una línea encima de sus retenciones, se cargan en la empresa que elijas acá. Importar <b>suma</b>: no borra ni pisa lo que ya está.</p>' +
+      '<div class="pp-filtros"><input class="cg-inp" id="rbImpEmpresa" list="rbEmpresasLista" placeholder="Empresa (ej. BLVD)" value="'+rbAtr(m.impEmpresa)+'">' +
+        '<datalist id="rbEmpresasLista">'+empresas.map(function(e){ return '<option value="'+rbAtr(e)+'">'; }).join("")+'</datalist>' +
+        '<label class="btn-export" style="cursor:pointer">Importar .csv<input type="file" accept=".csv,.txt,text/csv,text/plain" id="rbFile" style="display:none"></label></div>' +
+      (imp ? '<div class="pp-copia">Última importación: <b>'+imp.nuevas+'</b> línea(s) nueva(s)'+(imp.repetidas?', '+imp.repetidas+' que ya estaban':'')+'.' +
+        (imp.errores.length ? '<br>No se cargaron '+imp.errores.length+':<br>'+imp.errores.map(function(e){ return 'línea '+e.linea+': '+esc(e.motivo); }).join("<br>") : '')+'</div>' : '') +
+      (hay ? '<div class="pp-archivos"><button class="btn-export" id="rbBajarMadre">Descargar la plantilla (.csv)</button></div>' : '') +
+    '</div>' +
+    empresas.map(function(e){
+      var fs = filas.filter(function(f){ return f.empresa===e; });
+      return '<h4 style="margin:18px 0 6px">'+esc(e)+' <span class="cg-note">· '+fs.length+' retenciones</span></h4>' +
+        '<div style="overflow-x:auto"><table class="ret-tabla pp-tabla"><thead><tr><th>RUC</th><th>Entidad</th><th>Cuenta</th><th>Banco</th><th>Tipo</th><th>Persona</th><th>Monto</th><th>Frecuencia</th><th></th></tr></thead><tbody>' +
+        fs.map(function(f){
+          var hs = porId[f.id] || [];
+          function inp(campo, ancho){ return '<input class="cg-inp rb-ed" data-id="'+f.id+'" data-f="'+campo+'" value="'+rbAtr(f[campo])+'" style="width:'+ancho+'px;text-align:left">'; }
+          return '<tr'+(f.noUsar?' class="pp-fila-bloq"':'')+'><td>'+inp("ruc",105)+'</td><td>'+inp("entidad",130)+'</td><td>'+inp("cuenta",115)+'</td>' +
+            '<td>'+inp("ruta",55)+'<div class="cg-note">'+esc(RB_RUTAS[f.ruta]||"¿?")+'</div></td>' +
+            '<td><select class="cg-inp rb-ed" data-id="'+f.id+'" data-f="tipo">'+Object.keys(RB_TIPOS).map(function(k){ return '<option value="'+k+'"'+(k===f.tipo?' selected':'')+'>'+k+' · '+esc(RB_TIPOS[k])+'</option>'; }).join("")+'</select></td>' +
+            '<td>'+inp("persona",150)+'</td><td>'+inp("monto",70)+'</td>' +
+            '<td><select class="cg-inp rb-ed" data-id="'+f.id+'" data-f="frecuencia"><option value="quincenal"'+(f.frecuencia==="quincenal"?' selected':'')+'>2 quincenas</option><option value="mensual"'+(f.frecuencia==="mensual"?' selected':'')+'>mensual</option></select></td>' +
+            '<td class="pp-acc"><button class="btn-plegar rb-quitar" data-id="'+f.id+'" title="Quitar esta retención">✕</button></td></tr>' +
+            (hs.length ? '<tr><td colspan="9"><div class="'+(hs.some(function(h){ return h.clase==="diff"; })?'pp-error':'pp-copia')+'" style="margin:0">'+hs.map(function(h){ return esc(h.texto); }).join("<br>")+'</div></td></tr>' : '');
+        }).join("") + '</tbody></table></div>';
+    }).join("") +
+    '<h4 style="margin:18px 0 6px">Agregar una retención</h4>' +
+    '<div class="pp-filtros" style="flex-wrap:wrap">' +
+      ['empresa:Empresa:120','ruc:RUC o cédula:130','entidad:Entidad:150','cuenta:Cuenta:130','ruta:Código banco:100','persona:Persona:170','monto:Monto:80'].map(function(s){
+        var p = s.split(":"); return '<input class="cg-inp rb-alta" data-f="'+p[0]+'" placeholder="'+p[1]+'" value="'+rbAtr(a[p[0]])+'" style="flex:none;width:'+p[2]+'px;min-width:0;text-align:left"'+(p[0]==="empresa"?' list="rbEmpresasLista"':'')+'>';
+      }).join("") +
+      '<select class="cg-inp rb-alta" data-f="tipo">'+rbOpciones(RB_TIPOS, a.tipo||"52")+'</select>' +
+      '<button class="btn-export" id="rbAgregar">Agregar</button></div>' +
+    (a.error ? '<div class="pp-error">'+esc(a.error)+'</div>' : '') +
+    '<p class="cg-note pp-nota">'+(rbCompartida() ? 'La plantilla de retenciones se guarda en la base compartida de esta página: la ve y la cambia todo el equipo.'
+      : 'La plantilla se guarda en este navegador. Descargala como .csv para tener respaldo.')+'</p>' +
+    '</div></div>';
+}
+function rbAgregar(){
+  var m = STATE.mod5, a = m.alta, filas = rbFilas();
+  var r = rbParsearLinea([a.ruc, a.entidad, a.cuenta, a.ruta, a.monto, a.tipo||"52", a.persona].join(";"));
+  var empresa = rbTexto(a.empresa);
+  if(!empresa){ a.error = "Falta la empresa"; return false; }
+  if(r.error){ a.error = "No se agregó: "+r.error; return false; }
+  r.fila.empresa = empresa; r.fila.id = rbId();
+  if(filas.some(function(f){ return f.empresa===empresa && rbClave(f)===rbClave(r.fila); })){ a.error = "Esa retención ya está en "+empresa+"."; return false; }
+  filas.push(r.fila);
+  m.alta = { empresa:empresa, ruc:"", entidad:"", cuenta:"", ruta:"", persona:"", monto:"", tipo:a.tipo||"52", error:"" };
+  rbGuardarFilas();
+  return true;
+}
+// Edita un campo de una línea de la plantilla. Lo que no pasa la validación no se guarda y se avisa.
+function rbEditar(id, campo, valor){
+  var f = rbFilas().filter(function(x){ return x.id===id; })[0]; if(!f) return "";
+  var prueba = Object.assign({}, f); prueba[campo] = valor;
+  if(campo==="frecuencia"){ f.frecuencia = valor==="quincenal" ? "quincenal" : "mensual"; rbGuardarFilas(); return ""; }
+  var r = rbParsearLinea([prueba.ruc, prueba.entidad, prueba.cuenta, prueba.ruta, prueba.monto, prueba.tipo, prueba.persona].join(";"));
+  if(r.error) return "No se guardó el cambio: "+r.error;
+  ["ruc","entidad","cuenta","ruta","tipo","persona","monto"].forEach(function(k){ f[k] = r.fila[k]; });
+  rbGuardarFilas();
+  return "";
+}
+function rbImportar(texto, empresa){
+  var r = rbParsearArchivo(texto, empresa), filas = rbFilas();
+  var s = rbSumarFilas(filas, r.filas);
+  STATE.mod5.importe = { nuevas:s.nuevas, repetidas:s.repetidas, errores:r.errores };
+  if(s.nuevas) rbGuardarFilas();
+  return STATE.mod5.importe;
+}
+function renderModulo5(){
+  var m = STATE.mod5, B = RB_BASE;
+  rbIniciarBase();
+  var crumb = '<div class="crumb"><button id="backBtn5">← Menú</button><span>/</span><span>Plantilla de pagos Banistmo</span></div>';
+  if(!rbBaseLista()){
+    app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">RETENCIONES</span> Conectando con la base compartida…</h3>' +
+      '<p class="desc">'+(B.error ? esc(B.error) : 'Un momento: se está trayendo la plantilla de retenciones que comparte el equipo.')+'</p></div>';
+    document.getElementById("backBtn5").onclick = function(){ STATE.view="menu"; render(); };
+    return;
+  }
+  var filas = rbFilas(), controles = rbControles(filas), g = m.gen;
+  var claveAj = function(){ return g.empresa+"|"+g.anio+"|"+g.mes+"|"+g.q; };
+  app.innerHTML = headerHtml() + crumb +
+    (m.sinGuardar ? '<div class="pp-error">Este navegador no dejó guardar la plantilla. Lo que ves se pierde al cerrar la pestaña: descargala como .csv.</div>' : '') +
+    (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') +
+    rbGenerarHtml(filas, controles) +
+    '<div class="stage"><h3><span class="tag">PROVEEDORES</span> Pagos a proveedores por Banistmo</h3><div class="empty-skip">En preparación. Por ahora los pagos a proveedores se arman en la Plantilla de pagos STG.</div></div>' +
+    rbPlantillaHtml(filas, controles);
+  document.getElementById("backBtn5").onclick = function(){ STATE.view="menu"; render(); };
+  var mh = document.getElementById("rbMadreHead");
+  if(mh){
+    var alternar = function(){ m.madreAbierta = !(m.madreAbierta || !filas.length); rbRedibujar(); };
+    mh.addEventListener("click", alternar);
+    mh.addEventListener("keydown", function(e){ if(e.key==="Enter" || e.key===" "){ e.preventDefault(); alternar(); } });
+  }
+  [["rbEmpresa","empresa"],["rbQ","q"],["rbMes","mes"],["rbAnio","anio"]].forEach(function(par){
+    var el = document.getElementById(par[0]);
+    if(el) el.addEventListener("change", function(){ g[par[1]] = par[1]==="empresa" ? el.value : (parseInt(el.value,10)||g[par[1]]); m.errorGen = ""; rbRedibujar(); });
+  });
+  function ajustes(){ var k = claveAj(); return (g.ajustes[k] = g.ajustes[k] || {}); }
+  app.querySelectorAll(".rb-incl").forEach(function(ck){
+    ck.addEventListener("change", function(){ var a = ajustes(), id = ck.getAttribute("data-id"); a[id] = a[id] || {}; a[id].fuera = !ck.checked; rbRedibujar(); });
+  });
+  app.querySelectorAll(".rb-aj").forEach(function(inp){
+    inp.addEventListener("change", function(){ var a = ajustes(), id = inp.getAttribute("data-id"); a[id] = a[id] || {}; a[id][inp.getAttribute("data-f")] = ppLimpio(inp.value); rbRedibujar(); });
+  });
+  var bj = document.getElementById("rbBajar");
+  if(bj) bj.onclick = function(){
+    var lineas = rbLineasDelPeriodo(filas, g.empresa, g.q, g.mes, g.ajustes[claveAj()], controles), archivo = rbArchivo(lineas);
+    if(!archivo) return;
+    var idp = rbIdPeriodo(g.empresa, g.anio, g.mes, g.q), ya = rbGeneradas()[idp], hoy = new Date(), nombre = rbNombreArchivo(g.empresa, hoy);
+    var van = lineas.filter(function(l){ return l.incluida; }), total = rbTotal(lineas);
+    (ya ? confirmar("Este archivo ya se descargó el "+ya.fecha+" ("+ya.lineas+" líneas por B/ "+fmt(ya.total)+"). Si ya se subió al banco, subirlo otra vez paga las retenciones dos veces. ¿Descargarlo de nuevo?") : Promise.resolve(true))
+      .then(function(ok){ return ok ? guardarArchivo(nombre, archivo, "text/csv;charset=utf-8") : false; })
+      .then(function(listo){
+        if(!listo) return;
+        // Se anota DESPUÉS de que la descarga se entregó: si se rechazó, no se generó nada.
+        var f = hoy.getDate()+" de "+PP_MESES[hoy.getMonth()]+" "+hoy.getFullYear()+" "+("0"+hoy.getHours()).slice(-2)+":"+("0"+hoy.getMinutes()).slice(-2);
+        rbAnotarGenerada(idp, { fecha:f, total:total, lineas:van.length, archivo:nombre });
+        rbRedibujar();
+      });
+  };
+  var inpF = document.getElementById("rbFile"), impE = document.getElementById("rbImpEmpresa");
+  if(impE) impE.addEventListener("input", function(){ m.impEmpresa = impE.value; });
+  if(inpF) inpF.addEventListener("change", function(e){
+    var file = e.target.files && e.target.files[0]; if(!file) return;
+    var reader = new FileReader();
+    reader.onload = function(ev){
+      try{ rbImportar(decodificarTexto(new Uint8Array(ev.target.result)), m.impEmpresa); }
+      catch(err){ m.importe = { nuevas:0, repetidas:0, errores:[{ linea:0, motivo:"no se pudo leer el archivo ("+err.message+")" }] }; }
+      rbRedibujar();
+    };
+    reader.readAsArrayBuffer(file);
+  });
+  var bm = document.getElementById("rbBajarMadre");
+  if(bm) bm.onclick = function(){ guardarArchivo("plantilla de retenciones Banistmo.csv", rbPlantillaComoTexto(rbFilas()), "text/csv;charset=utf-8"); };
+  app.querySelectorAll(".rb-ed").forEach(function(inp){
+    inp.addEventListener("change", function(){
+      var err = rbEditar(inp.getAttribute("data-id"), inp.getAttribute("data-f"), inp.value);
+      if(err) avisar(err);
+      rbRedibujar();
+    });
+  });
+  app.querySelectorAll(".rb-quitar").forEach(function(b){
+    b.onclick = function(){
+      var id = b.getAttribute("data-id"), f = rbFilas().filter(function(x){ return x.id===id; })[0]; if(!f) return;
+      confirmar("¿Quitar la retención de "+(f.persona||f.entidad)+" ("+f.entidad+") de "+f.empresa+(rbCompartida()?" para todo el equipo":"")+"?").then(function(ok){
+        if(!ok) return;
+        var fs = rbFilas(), i = fs.indexOf(f); if(i!==-1) fs.splice(i, 1);
+        rbGuardarFilas(); rbRedibujar();
+      });
+    };
+  });
+  app.querySelectorAll(".rb-alta").forEach(function(inp){
+    inp.addEventListener(inp.tagName==="SELECT" ? "change" : "input", function(){ m.alta[inp.getAttribute("data-f")] = inp.value; });
+  });
+  var ag = document.getElementById("rbAgregar");
+  if(ag) ag.onclick = function(){ rbAgregar(); rbRedibujar(); };
+}
+
 function render(){
   if(STATE.view==="menu") return renderMenu();
   if(STATE.view==="modulo1") return renderModulo1();
   if(STATE.view==="modulo2") return renderModulo2();
   if(STATE.view==="modulo4") return renderModulo4();
+  if(STATE.view==="modulo5") return renderModulo5();
 }
 
 function headerHtml(){
@@ -9407,11 +9941,12 @@ function renderMenu(){
       desc:"Arma el archivo de pagos a St. Georges Bank de cada empresa a partir de la plantilla madre de beneficiarios: cuenta, nombre, factura y monto.",
       enabled:true, icon:"🏦", iconBg:"var(--accent-green-bg)", tag:TAG_REVISION,
       tagText:"plantillas .txt", action:"Abrir"},
-    // Pedido de Diba (18-nov-2026): queda creado y en espera del formato del archivo que se sube a Banistmo.
+    // Pedido de Diba (18-nov-2026); formato del archivo de Banistmo recibido el 26-nov-2026. Por ahora arma
+    // las retenciones de planilla; los pagos a proveedores por Banistmo vienen después.
     {id:"modulo5", nombre:"Plantilla de pagos Banistmo",
-      desc:"Arma el archivo de pagos a Banistmo de cada empresa. En preparación: falta el formato del archivo que se sube a la banca en línea.",
-      enabled:false, icon:"🏦", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
-      tagText:"en preparación", action:"Próximamente"}
+      desc:"Arma el archivo .csv que se sube a Banistmo para pagar las retenciones de planilla de cada empresa, por quincena, a partir de la plantilla de retenciones.",
+      enabled:true, icon:"🏦", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
+      tagText:"retenciones .csv", action:"Abrir"}
   ];
   mods.forEach(function(m){
     var el = document.createElement("div");

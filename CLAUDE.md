@@ -60,7 +60,7 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 | 2 | Revisión de movimientos pendientes | Pendiente de definir |
 | 3 | Conciliador de auxiliares | Pendiente de definir |
 | 4 | Plantilla de pagos STG | Construido — plantilla madre compartida y editable, generador del archivo, lectura de facturas desde fotos y entrada automática desde WhatsApp. Ver abajo |
-| 5 | Plantilla de pagos Banistmo | Creado en el menú como «Próximamente» (18-nov-2026), en espera del formato del archivo que se sube a Banistmo |
+| 5 | Plantilla de pagos Banistmo | Retenciones de planilla construidas (26-nov-2026); los pagos a proveedores por Banistmo y la lectura de la planilla, pendientes. Ver abajo |
 
 ### Módulo 1 — Conciliador Caja y Banco
 
@@ -187,6 +187,42 @@ Lo que devuelve el modelo es **un dato sin confianza** y pasa por `ppNormalizarL
 El caso que validó el flujo de punta a punta: la guía de entrega **3404** de `TRANSPORTE KALIR SMILE` a **BLVD** por **15.00**, leída de una foto. La factura dice `TRANSPORTE KALIR SMILE` y la cuenta está a nombre de `ROSY MIRANDA TRANSPORTE KALIR`: el cruce es por las palabras que comparten y vale porque en la lista de BLVD hay **una sola** línea con `KALIR`. El total manuscrito (15.00) coincide con la suma de las líneas (3.00 + 12.00) — ese control hay que conservarlo cuando la lectura sea automática. La empresa vino con el nombre corto (`BLVD`), igual que el encabezado de la plantilla.
 
 Las pruebas usan **cuentas ficticias**: las de los beneficiarios no se guardan en el repositorio.
+
+### Módulo 5 — Plantilla de pagos Banistmo
+
+Arma el `.csv` que se sube a la banca en línea de **Banistmo**. Diba (26-nov-2026): por Banistmo se pagan **retenciones de planilla y proveedores**. Por ahora está construida la parte de **retenciones**; la de proveedores muestra «En preparación». Para retenciones y salarios, Diba va a compartir **la planilla** para leer los montos de ahí en vez de las facturas: todavía no está.
+
+**El formato** (archivo real «RETENCION DE BLVD OCT 28.csv»):
+
+```
+14786461643314;PRESTA PANAMA;345000000000;71;135;22;OCTUBRE ARELYS SALDANA
+└──── RUC ───┘ └─ entidad ─┘ └─ cuenta ─┘ └ruta┘└monto┘└tipo┘└─ descripción ─┘
+```
+
+- `;`, siete campos, **UTF-8 con BOM, CRLF y salto al final** (el `.txt` de STG no lleva ni BOM ni salto final).
+- El monto **sin ceros de relleno**: `135`, `73.5`, `157.46` (`rbMontoBanco`). Estricto como en STG: `555 aprox` no se arregla.
+- **Ruta** = código ACH del banco que recibe: 71 Banco General, 770 Caja de Ahorros, 13 Banco Nacional, 26 Banistmo, 1494 St. Georges, 1588 Banesco (`RB_RUTAS`; uno desconocido se avisa sin bloquear). **Tipo**: 22 cuenta corriente, 32 ahorros, 52 préstamo — confirmado con los datos (Casa de Funerales va a 32).
+- **La descripción lleva el período**, hasta 30 caracteres, sin tildes ni Ñ (el archivo real escribe `PENA`, `NUNEZ`):
+  - los préstamos bancarios (tipo 52) se retienen **las dos quincenas**: `PRI DE OCT RUTH SAONA` / `SEG DE OCT RUTH SAONA` («SEG» = segunda quincena, lo aclaró Diba);
+  - lo demás (PRESTA PANAMA, ECASESO, Casa de Funerales) **una vez al mes, en la segunda**: `OCTUBRE ARELYS SALDANA`. Si la persona ya nombra un mes (`AHORRO DE OCTUBRE`) se cambia por el del período.
+- Nombre: `RETENCION DE BLVD OCT 28.csv` — la empresa y el día en que se genera.
+
+**La plantilla de retenciones** guarda el **monto habitual** (los bancarios se repiten de un mes a otro); el que cambia (ECASESO) se corrige en pantalla antes de bajar el archivo y la plantilla no se toca. Importar suma y no pisa (clave: empresa + cuenta + persona); una línea sin `;` es el nombre de la empresa, como en STG; sin empresa no se importa. La plantilla general que mandó Diba **no trae encabezados de empresa** (las líneas 21–32 son las de BLVD): falta que diga de qué empresa es cada bloque.
+
+**Controles:** un **préstamo (52) con la misma cuenta para dos personas** bloquea esas líneas — en la plantilla general, RUTH SAONA y JOSE SANDOVAL compartían la del Banco Nacional y Diba corrigió la de JOSE SANDOVAL. PRESTA PANAMA y ECASESO cobran lo de varias personas en una cuenta, pero van como 22, así que no disparan.
+
+**La base:** `retenciones/<empresa>` (`{ empresa, orden, filas:[{id,ruc,entidad,cuenta,ruta,tipo,persona,monto,frecuencia,noUsar}] }`) y `retgen/<empresa>-<AAAA>-<MM>-q<1|2>`, que anota que ese archivo ya se bajó: la segunda vez se avisa, porque subirlo dos veces paga las retenciones dos veces. Mismas reglas que la base de STG; además, un documento que llega **sin ninguna línea válida** no se borra al primer cambio de otra empresa. Como página suelta: `retencionesBanistmoMod5` y `retgenMod5` en `localStorage`.
+
+**St. Georges no tiene límite de caracteres** en la descripción (Diba, 19-nov-2026): por eso la línea agrupada de STG no se recorta.
+
+### Respaldo en Supabase
+
+Proyecto `mi-asistente-contable` (`viovliwwckbhluqcdnhi`, us-east-1). Esquema `respaldo` **no expuesto** por la API, RLS activado sin políticas y sin permisos para `anon`/`authenticated`: solo se lee desde el panel de Supabase. El aviso «RLS enabled, no policy» del asesor de seguridad es a propósito.
+
+- `respaldo.docs` (la última versión de cada documento de la base de la página), `respaldo.historial` (cada versión que cambió) y `respaldo.corridas`.
+- `respaldo.guardar(coleccion, doc_id, version, actualizado, datos)` devuelve `igual`/`nuevo`/`cambiado`; `respaldo.marcar_borrado(coleccion, doc_id)` marca lo que desapareció sin borrarlo.
+- Carga inicial el 26-nov-2026: 22 plantillas, 192 pagadas, el cursor de WhatsApp. La diaria la hace la tarea programada (paso 7 de sus instrucciones), la primera corrida desde las 17:00 que no encuentre respaldo de ese día. Necesita el conector de Supabase en la tarea.
+- La colección `retenciones` todavía no está en el respaldo: agregarla al `check` de `respaldo.docs` y a las instrucciones de la tarea cuando se cargue.
 
 ## Cómo se comporta cada banco (validado con datos de producción)
 
