@@ -7133,23 +7133,42 @@ const RB_EJ = [
   "2000001;ECASESO;300000000009;71;837.5;22;AHORRO DE OCTUBRE",
   "1300000000001;CASA DE FUNERALES VIDA;400000000005;71;14;32; PEPE SALINAS",
   ""].join("\r\n");
-const rbFilasEj = () => rbParsearArchivo(RB_EJ, "BLVD").filas;
+const rbFilasEj = () => rbParsearArchivo(RB_EJ).filas;
+// La plantilla es una sola para todas las empresas (Diba, 26-nov-2026): lo que va en el archivo de una
+// empresa es lo que se marca. En las pruebas, todo marcado.
+const rbTodas = fs => fs.map(f => f.id);
+const rbPeriodo = (fs, q, mes, aj, ctl) => rbLineasDelPeriodo(fs, q, mes, aj, ctl, rbTodas(fs));
 test("lee el formato de Banistmo: 7 campos con «;», BOM y espacios delante de la persona", () => {
-  const r = rbParsearArchivo(RB_EJ, "BLVD");
+  const r = rbParsearArchivo(RB_EJ);
   eq(r.errores.length, 0); eq(r.filas.length, 5);
   const p = r.filas[0];
-  eq([p.ruc, p.entidad, p.cuenta, p.ruta, p.monto, p.tipo, p.persona, p.empresa].join("|"), "11111111111111|PRESTA PANAMA|300000000001|71|135.00|22|ARELYS SALDANA|BLVD");
+  eq([p.ruc, p.entidad, p.cuenta, p.ruta, p.monto, p.tipo, p.persona, p.empresa].join("|"), "11111111111111|PRESTA PANAMA|300000000001|71|135.00|22|ARELYS SALDANA|GENERAL");
 });
 test("los préstamos (52) van en las dos quincenas; lo demás es mensual", () => {
   eq(rbFilasEj().map(f => f.frecuencia).join(","), "mensual,quincenal,quincenal,mensual,mensual");
 });
-test("una línea sin «;» es el nombre de la empresa, como en las plantillas de STG", () => {
-  const r = rbParsearArchivo("PETTY\r\n8NT000001;CAJA DE AHORROS;4000000002;770;10;52;ANA\r\nBLVD\r\n8NT000001;CAJA DE AHORROS;4000000003;770;11;52;LUIS", "");
-  eq(r.filas.map(f => f.empresa + ":" + f.persona).join(","), "PETTY:ANA,BLVD:LUIS");
+test("una sola plantilla general: un título o un nombre de empresa en una línea se salta", () => {
+  const r = rbParsearArchivo("PETTY\r\n8NT000001;CAJA DE AHORROS;4000000002;770;10;52;ANA\r\nBLVD\r\n8NT000001;CAJA DE AHORROS;4000000003;770;11;52;LUIS");
+  eq(r.errores.length, 0);
+  eq(r.filas.map(f => f.empresa + ":" + f.persona).join(","), "GENERAL:ANA,GENERAL:LUIS");
 });
-test("sin empresa no se importa: no se adivina de quién es la retención", () => {
-  const r = rbParsearArchivo("8NT000001;CAJA DE AHORROS;4000000002;770;10;52;ANA", "");
-  eq(r.filas.length, 0); eq(/qué empresa/.test(r.errores[0].motivo), true);
+test("nada va al archivo sin marcar: la plantilla es de todas las empresas", () => {
+  const fs = rbFilasEj();
+  eq(rbLineasDelPeriodo(fs, 2, 9).filter(l => l.incluida).length, 0);
+  eq(rbArchivo(rbLineasDelPeriodo(fs, 2, 9)), null);
+  const ls = rbLineasDelPeriodo(fs, 2, 9, { [fs[1].id]: { dentro: true } });
+  eq(ls.filter(l => l.incluida).length, 1);
+  eq(rbLineasDelPeriodo(fs, 2, 9, { [fs[1].id]: { dentro: false } }, [], [fs[1].id]).filter(l => l.incluida).length, 0, "desmarcar gana sobre la propuesta");
+});
+test("se proponen las líneas del último archivo de esa empresa, no las de otra", () => {
+  const prev = STATE.mod5.generadas;
+  STATE.mod5.generadas = {
+    "BLVD-2026-10-q1": { empresa: "BLVD", ts: 1, ids: ["a"] }, "BLVD-2026-10-q2": { empresa: "BLVD", ts: 2, ids: ["a", "b"] },
+    "SUFECHI-BORDADOS-2026-11-q1": { empresa: "SUFECHI BORDADOS", ts: 9, ids: ["z"] }, "SUFECHI-2026-10-q2": { empresa: "SUFECHI", ts: 3, ids: ["s"] } };
+  eq(rbSeleccionPrevia("BLVD").join(","), "a,b");
+  eq(rbSeleccionPrevia("SUFECHI").join(","), "s", "SUFECHI BORDADOS es otra empresa");
+  eq(rbSeleccionPrevia("PETTY").length, 0);
+  STATE.mod5.generadas = prev;
 });
 test("lo que no se entiende no entra: tipo, cuenta, monto y campos de menos", () => {
   ["8NT1;CAJA;4000000002;770;10;99;ANA", "8NT1;CAJA;40-ABC;770;10;52;ANA", "8NT1;CAJA;4000000002;770;10 aprox;52;ANA", "8NT1;CAJA;4000000002;770;10;52"]
@@ -7172,11 +7191,11 @@ test("la descripción no pasa de 30 caracteres ni lleva Ñ o tildes", () => {
 });
 test("1ª quincena: solo los préstamos; 2ª: préstamos y mensuales", () => {
   const fs = rbFilasEj();
-  eq(rbLineasDelPeriodo(fs, "BLVD", 1, 9).length, 2);
-  eq(rbLineasDelPeriodo(fs, "BLVD", 2, 9).length, 5);
+  eq(rbPeriodo(fs, 1, 9).length, 2);
+  eq(rbPeriodo(fs, 2, 9).length, 5);
 });
 test("el archivo sale como el de Banistmo: BOM, «;», monto sin ceros de relleno, CRLF y salto al final", () => {
-  const a = rbArchivo(rbLineasDelPeriodo(rbFilasEj(), "BLVD", 2, 9));
+  const a = rbArchivo(rbPeriodo(rbFilasEj(), 2, 9));
   eq(a.charCodeAt(0), 0xFEFF); eq(a.slice(-2), "\r\n");
   const l = a.slice(1).split("\r\n");
   eq(l[0], "11111111111111;PRESTA PANAMA;300000000001;71;135;22;OCTUBRE ARELYS SALDANA");
@@ -7185,27 +7204,27 @@ test("el archivo sale como el de Banistmo: BOM, «;», monto sin ceros de rellen
 });
 test("el monto corregido en pantalla manda, y uno ilegible bloquea el archivo", () => {
   const fs = rbFilasEj(), id = fs[3].id;
-  let ls = rbLineasDelPeriodo(fs, "BLVD", 2, 9, { [id]: { monto: "555" } });
+  let ls = rbPeriodo(fs, 2, 9, { [id]: { monto: "555" } });
   eq(/;555;22;/.test(rbArchivo(ls)), true);
   cerca(rbTotal(ls), 135 + 157.46 + 57.73 + 555 + 14);
-  ls = rbLineasDelPeriodo(fs, "BLVD", 2, 9, { [id]: { monto: "555 aprox" } });
+  ls = rbPeriodo(fs, 2, 9, { [id]: { monto: "555 aprox" } });
   eq(rbArchivo(ls), null, "no se redondea ni se arregla");
-  ls = rbLineasDelPeriodo(fs, "BLVD", 2, 9, { [id]: { monto: "555 aprox", fuera: true } });
+  ls = rbPeriodo(fs, 2, 9, { [id]: { monto: "555 aprox", dentro: false } });
   eq(rbArchivo(ls) !== null, true, "sacada del archivo, ya no bloquea");
 });
 // Hallazgo (26-nov-2026): en la plantilla general, RUTH SAONA y JOSE SANDOVAL tenían la misma cuenta de
 // préstamo del Banco Nacional. Diba corrigió la de JOSE SANDOVAL.
 test("un préstamo con dos personas en la misma cuenta se marca y bloquea esas líneas", () => {
-  const fs = rbParsearArchivo("8NT2;BANCO NACIONAL;100000000001;13;101.27;52; RUTH SAONA\r\n8NT2;BANCO NACIONAL;100000000001;13;90.54;52; JOSE SANDOVAL\r\n11111111111111;PRESTA PANAMA;300000000001;71;63;22;KENIA\r\n11111111111111;PRESTA PANAMA;300000000001;71;84;22;VILMA", "BLVD").filas;
+  const fs = rbParsearArchivo("8NT2;BANCO NACIONAL;100000000001;13;101.27;52; RUTH SAONA\r\n8NT2;BANCO NACIONAL;100000000001;13;90.54;52; JOSE SANDOVAL\r\n11111111111111;PRESTA PANAMA;300000000001;71;63;22;KENIA\r\n11111111111111;PRESTA PANAMA;300000000001;71;84;22;VILMA").filas;
   const c = rbControles(fs).filter(h => h.clase === "diff");
   eq(c.length, 2, "PRESTA PANAMA (22) cobra lo de varias personas en una cuenta y no se marca");
-  eq(rbArchivo(rbLineasDelPeriodo(fs, "BLVD", 2, 9, {}, rbControles(fs))), null);
+  eq(rbArchivo(rbPeriodo(fs, 2, 9, {}, rbControles(fs))), null);
 });
 test("un código de banco que no se conoce se avisa sin bloquear", () => {
-  const fs = rbParsearArchivo("8NT1;BANCO RARO;4000000002;999;10;52;ANA", "BLVD").filas;
+  const fs = rbParsearArchivo("8NT1;BANCO RARO;4000000002;999;10;52;ANA").filas;
   const c = rbControles(fs);
   eq(c.length, 1); eq(c[0].clase, "aviso");
-  eq(rbArchivo(rbLineasDelPeriodo(fs, "BLVD", 1, 9, {}, c)) !== null, true);
+  eq(rbArchivo(rbPeriodo(fs, 1, 9, {}, c)) !== null, true);
 });
 test("importar suma y no pisa: lo que ya está queda como está", () => {
   const actuales = rbFilasEj(); actuales[0].monto = "140.00";
@@ -7214,7 +7233,7 @@ test("importar suma y no pisa: lo que ya está queda como está", () => {
 });
 test("el respaldo .csv se reimporta igual (ida y vuelta)", () => {
   const fs = rbFilasEj(), t = rbPlantillaComoTexto(fs);
-  const r = rbParsearArchivo(t, "");
+  const r = rbParsearArchivo(t);
   eq(r.errores.length, 0);
   eq(JSON.stringify(r.filas.map(f => [f.empresa, f.ruc, f.entidad, f.cuenta, f.ruta, f.monto, f.tipo, f.persona])),
      JSON.stringify(fs.map(f => [f.empresa, f.ruc, f.entidad, f.cuenta, f.ruta, f.monto, f.tipo, f.persona])));
@@ -7222,8 +7241,8 @@ test("el respaldo .csv se reimporta igual (ida y vuelta)", () => {
 test("nombre del archivo: «RETENCION DE BLVD OCT 28.csv»", () => {
   eq(rbNombreArchivo("blvd", new Date(2026, 9, 28)), "RETENCION DE BLVD OCT 28.csv");
 });
-testAsync("con base compartida: la plantilla llega de la base y un cambio escribe solo esa empresa", async () => {
-  const F = baseFalsa({ "retenciones/BLVD": { empresa: "BLVD", orden: 0, filas: rbFilasEj().map(rbFilaGuardable) },
+testAsync("con base compartida: la plantilla general llega de la base y un cambio escribe solo ese documento", async () => {
+  const F = baseFalsa({ "retenciones/GENERAL": { empresa: "GENERAL", orden: 0, filas: rbFilasEj().map(rbFilaGuardable) },
                         "retenciones/PETTY": { empresa: "PETTY", orden: 1, filas: [{ id: "x", ruc: "<b>", entidad: "MALA", cuenta: "abc", ruta: "13", tipo: "52", persona: "X", monto: "1" }] } });
   rbBaseReiniciar(); global.claude = { use: n => Promise.resolve(n === "db" ? F.db : null) };
   Object.assign(STATE.mod5, { filas: null, generadas: null });
@@ -7232,20 +7251,37 @@ testAsync("con base compartida: la plantilla llega de la base y un cambio escrib
   F.escrituras.length = 0;
   eq(rbEditar(rbFilas()[0].id, "monto", "150"), "");
   await ppTic();
-  eq(F.escrituras.join(","), "set retenciones/BLVD");
-  eq(F.docs.get("retenciones/BLVD").filas[0].monto, "150.00");
+  eq(F.escrituras.join(","), "set retenciones/GENERAL", "el documento sin ninguna línea válida no se borra");
+  eq(F.docs.get("retenciones/GENERAL").filas[0].monto, "150.00");
   eq(/Error|undefined/.test(app.innerHTML), false);
+  delete global.claude; rbBaseReiniciar(); STATE.view = "menu";
+});
+testAsync("un documento por empresa de antes de unificar se suma a la general sin repetir y se reemplaza", async () => {
+  const fs = rbFilasEj().map(rbFilaGuardable);
+  const F = baseFalsa({ "retenciones/BLVD": { empresa: "BLVD", orden: 0, filas: fs.slice(0, 3) }, "retenciones/PETTY": { empresa: "PETTY", orden: 1, filas: fs.slice(2) } });
+  rbBaseReiniciar(); global.claude = { use: n => Promise.resolve(n === "db" ? F.db : null) };
+  Object.assign(STATE.mod5, { filas: null, generadas: null });
+  STATE.view = "modulo5"; renderModulo5(); await ppTic();
+  eq(rbFilas().length, 5, "la línea que estaba en las dos no se repite");
+  F.escrituras.length = 0;
+  rbEditar(rbFilas()[0].id, "monto", "150"); await ppTic();
+  eq(F.escrituras.sort().join(","), "delete retenciones/BLVD,delete retenciones/PETTY,set retenciones/GENERAL");
+  eq(F.docs.get("retenciones/GENERAL").filas.length, 5);
   delete global.claude; rbBaseReiniciar(); STATE.view = "menu";
 });
 testAsync("la descarga se anota recién cuando se entregó, y la segunda vez se avisa", async () => {
   rbBaseReiniciar(); RB_BASE.iniciada = true;
   Object.assign(STATE.mod5, { filas: rbFilasEj(), generadas: {} });
   const g = STATE.mod5.gen; Object.assign(g, { empresa: "BLVD", q: 2, mes: 9, anio: 2026, ajustes: {} });
+  const fs = STATE.mod5.filas;
   const id = rbIdPeriodo("BLVD", 2026, 9, 2);
   eq(id, "BLVD-2026-10-q2");
-  await rbAnotarGenerada(id, { fecha: "28 de octubre 2026 10:00", total: 1201.69, lineas: 5, archivo: "x.csv" });
+  await rbAnotarGenerada(id, { empresa: "BLVD", fecha: "28 de octubre 2026 10:00", total: 1201.69, lineas: 2, archivo: "x.csv", ts: 1, ids: [fs[0].id, fs[3].id] });
   STATE.view = "modulo5"; renderModulo5();
   eq(/ya se descargó el <b>28 de octubre 2026 10:00<\/b>/.test(app.innerHTML), true);
+  eq(/2 marcadas<\/b> de 5/.test(app.innerHTML), true, "lo que llevó el último archivo de BLVD viene marcado");
+  g.empresa = "PETTY"; renderModulo5();
+  eq(/0 marcadas<\/b> de 5/.test(app.innerHTML), true, "otra empresa arranca sin marcar");
   STATE.view = "menu"; Object.assign(STATE.mod5, { filas: null, generadas: null }); guardarPref(RB_KEY, []); guardarPref(RB_GEN_KEY, {});
 });
 
