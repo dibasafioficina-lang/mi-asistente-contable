@@ -615,7 +615,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.11.19";
+var APP_VERSION = "2026.11.20";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -9398,6 +9398,9 @@ var RB_MES_RE = /\b(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE
 function rbTexto(s){ return ppMayus(String(s===null||s===undefined?"":s).replace(/[;"]/g," ")); }
 function rbId(){ return "r"+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function rbClave(f){ return f.cuenta+"|"+rbTexto(f.persona); }
+// La misma retención exacta. En la plantilla general ECASESO cobra dos «AHORRO» en la misma cuenta (487.50
+// y 555, de empresas distintas): con solo cuenta + persona la segunda se perdía.
+function rbClaveExacta(f){ return rbClave(f)+"|"+(ppMontoArchivo(f.monto)||""); }
 // El monto como lo escribe el archivo de Banistmo: 135, 73.5, 157.46. Estricto como en STG: lo que no se
 // entiende no se redondea ni se arregla.
 function rbMontoBanco(v){ var t = ppMontoArchivo(v); return t ? String(parseFloat(t)) : null; }
@@ -9433,14 +9436,19 @@ function rbParsearArchivo(texto){
   });
   return { filas:filas, errores:errores };
 }
-// Suma, no pisa: una línea que ya está (misma cuenta y persona) queda como está.
+/* Suma, no pisa: una línea que ya está queda como está. Se empareja uno a uno por cuenta + persona,
+   primero la de igual monto: reimportar el archivo no duplica nada aunque alguien haya cambiado un monto
+   habitual, y las dos «AHORRO» de ECASESO (misma cuenta, montos distintos) siguen siendo dos. */
 function rbSumarFilas(actuales, nuevas){
-  var ya = {}, r = { nuevas:0, repetidas:0 };
-  actuales.forEach(function(f){ ya[f.empresa+"|"+rbClave(f)] = 1; });
+  var libres = {}, agregadas = {}, r = { nuevas:0, repetidas:0 };
+  actuales.forEach(function(f){ (libres[rbClave(f)] = libres[rbClave(f)] || []).push(f); });
   nuevas.forEach(function(f){
-    var k = f.empresa+"|"+rbClave(f);
-    if(ya[k]){ r.repetidas++; return; }
-    ya[k] = 1; actuales.push(f); r.nuevas++;
+    var k = rbClave(f), pool = libres[k] || [], i = -1;
+    pool.some(function(x, j){ if(rbClaveExacta(x)===rbClaveExacta(f)){ i = j; return true; } return false; });
+    if(i===-1 && pool.length) i = 0;
+    if(i!==-1){ pool.splice(i, 1); r.repetidas++; return; }
+    if(agregadas[rbClaveExacta(f)]){ r.repetidas++; return; }     // la misma línea dos veces en el archivo
+    agregadas[rbClaveExacta(f)] = 1; actuales.push(f); r.nuevas++;
   });
   return r;
 }
@@ -9669,7 +9677,7 @@ function rbAlLlegarRetenciones(snap){
     d.x.filas.forEach(function(f){
       var g = rbFilaValida(f, RB_GENERAL); if(!g) return;
       d.validas = true;
-      if(!filas.some(function(x){ return rbClave(x)===rbClave(g); })) filas.push(g);
+      if(!filas.some(function(x){ return rbClaveExacta(x)===rbClaveExacta(g); })) filas.push(g);
     });
   });
   STATE.mod5.filas = filas;
@@ -9808,7 +9816,7 @@ function rbAgregar(){
   var r = rbParsearLinea([a.ruc, a.entidad, a.cuenta, a.ruta, a.monto, a.tipo||"52", a.persona].join(";"));
   if(r.error){ a.error = "No se agregó: "+r.error; return false; }
   r.fila.empresa = RB_GENERAL; r.fila.id = rbId();
-  if(filas.some(function(f){ return rbClave(f)===rbClave(r.fila); })){ a.error = "Esa retención ya está en la plantilla."; return false; }
+  if(filas.some(function(f){ return rbClaveExacta(f)===rbClaveExacta(r.fila); })){ a.error = "Esa retención ya está en la plantilla."; return false; }
   filas.push(r.fila);
   m.alta = { ruc:"", entidad:"", cuenta:"", ruta:"", persona:"", monto:"", tipo:a.tipo||"52", error:"" };
   rbGuardarFilas();

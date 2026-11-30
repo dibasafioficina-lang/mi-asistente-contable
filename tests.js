@@ -7231,6 +7231,13 @@ test("importar suma y no pisa: lo que ya está queda como está", () => {
   const r = rbSumarFilas(actuales, rbFilasEj());
   eq(r.nuevas, 0); eq(r.repetidas, 5); eq(actuales[0].monto, "140.00");
 });
+// Hallazgo (26-nov-2026): la plantilla general trae dos «AHORRO» de ECASESO en la misma cuenta, 487.50 y
+// 555, de empresas distintas. Con la clave cuenta + persona la segunda se perdía al importar.
+test("dos retenciones con la misma cuenta y persona pero distinto monto son dos líneas", () => {
+  const r = rbParsearArchivo("2000001;ECASESO;300000000009;71;487.5;22;AHORRO\r\n2000001;ECASESO;300000000009;71;555;22;AHORRO \r\n2000001;ECASESO;300000000009;71;555;22;AHORRO");
+  const fs = []; const s = rbSumarFilas(fs, r.filas);
+  eq(s.nuevas, 2); eq(s.repetidas, 1, "la misma línea dos veces sí es repetida");
+});
 test("el respaldo .csv se reimporta igual (ida y vuelta)", () => {
   const fs = rbFilasEj(), t = rbPlantillaComoTexto(fs);
   const r = rbParsearArchivo(t);
