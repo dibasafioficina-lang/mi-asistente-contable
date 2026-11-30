@@ -226,7 +226,8 @@ Proyecto `mi-asistente-contable` (`viovliwwckbhluqcdnhi`, us-east-1). Esquema `r
 - `respaldo.docs` (la última versión de cada documento de la base de la página), `respaldo.historial` (cada versión que cambió) y `respaldo.corridas`.
 - `respaldo.guardar(coleccion, doc_id, version, actualizado, datos)` devuelve `igual`/`nuevo`/`cambiado`; `respaldo.marcar_borrado(coleccion, doc_id)` marca lo que desapareció sin borrarlo.
 - Carga inicial el 26-nov-2026: 22 plantillas, 192 pagadas, el cursor de WhatsApp. La diaria la hace la tarea programada (paso 7 de sus instrucciones), la primera corrida desde las 17:00 que no encuentre respaldo de ese día. Necesita el conector de Supabase en la tarea.
-- La colección `retenciones` todavía no está en el respaldo: agregarla al `check` de `respaldo.docs` y a las instrucciones de la tarea cuando se cargue.
+- Las colecciones del módulo 5 (`retenciones`, `retgen`) entran al respaldo desde el 30-nov-2026: están en el `check` de `respaldo.docs` (migración `respaldo_colecciones_retenciones`) y en el paso 7 de la tarea. **Una colección nueva en la base de la página hay que sumarla en los dos lados**, o el respaldo la salta sin avisar.
+- La tarea tiene los conectores de LetsBot **y** Supabase desde el 30-nov-2026; sin el de Supabase el paso 7 se salta y lo dice en el resumen («SIN CONECTOR SUPABASE»).
 
 ## Cómo se comporta cada banco (validado con datos de producción)
 
