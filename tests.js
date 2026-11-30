@@ -7292,6 +7292,117 @@ testAsync("la descarga se anota recién cuando se entregó, y la segunda vez se 
   STATE.view = "menu"; Object.assign(STATE.mod5, { filas: null, generadas: null }); guardarPref(RB_KEY, []); guardarPref(RB_GEN_KEY, {});
 });
 
+/* --- Planillas (módulo 5). Reglas de Diba (30-nov-2026) sobre la planilla de SOLDEMI de la II quincena de
+   noviembre; nombres, cédulas y cuentas ficticios, mismas cifras y estructura. --- */
+grupo("Módulo 5 — planillas");
+const rpEmp = (nombre, cedula, neto, cs) => ({ nombre, cedula, neto, conceptos: cs.map(([descripcion, ingreso, deduccion, retencion]) => ({ descripcion, ingreso, deduccion, retencion })) });
+const rpLecturaEj = () => ({ empresa: "SOLDEMI, S.A. (539)", fecha: "2026-11-30", empleados: [
+  rpEmp("Ana Uno", "4-1-1", 322.79, [["H REG", 407.62, 0, 0], ["SEGURO SOCIAL", 0, 0, -39.74], ["SEGURO EDUCATIVO", 0, 0, -5.09],
+    ["SOLDEMI, S.A. RETENCIONES DE I.S.R. PENDIENTE AÑO 2025", 0, -10, 0], ["SOLDEMI, S.A. DESCUENTO DE TELEFONO", 0, -20, 0], ["SOLDEMI, S.A. DESCUENTO DE PRESTAMO", 0, -10, 0]]),
+  rpEmp("Berta Dos", "4-2-2", 193.95, [["H REG", 351.42, 0, 0], ["SEGURO SOCIAL", 0, 0, -37.60], ["SEGURO EDUCATIVO", 0, 0, -4.82],
+    ["SON IMPORT, S.A. DESCUENTO DE SON IMPORT", 0, -15, 0], ["SOLDEMI, S.A. DESCUENTO DE PRESTAMO", 0, -20, 0],
+    ["BANCO NACIONAL DE PANAMÁ PRESTAMO HIPOTECARIO", 0, -77.66, 0], ["H DOMINGO (1.5)", 34.16, 0, 0], ["REFRESQUERIA", 0, -36.55, 0]]),
+  rpEmp("Carla Tres", "4-3-3", 260.35, [["H REG", 356.90, 0, 0], ["50% Hora extra Mixta", 26.51, 0, 0], ["SEGURO SOCIAL", 0, 0, -34.69], ["SEGURO EDUCATIVO", 0, 0, -4.44],
+    ["BANCO GENERAL PRESTAMO BANCARIO", 0, -40.48, 0], ["AUS", -27.60, 0, 0], ["REFRESQUERIA", 0, -15.85, 0]])],
+  totales: { ingreso: 1149.01, deduccion: -245.54, retencion: -126.38, neto: 777.09 } });
+const rpGeneralEj = () => rbParsearArchivo("8NT2;BANCO NACIONAL;100000000077;13;77.66;52; BERTA DOS\r\n11111111111111;PRESTA PANAMA;300000000001;71;63;22;ANA UNO").filas;
+const rpInternasEj = () => rpParsearInternas("﻿7000001-1-1;SON IMPORT;20000000000001;1494;0;22\r\n7000002-1-2;SHOPPING CENTER;20000000000002;1494;0;22\r\n7000003-2-3;SHOPPING MARKET;20000000000003;1494;0;22\r\n").filas;
+test("la planilla se comprueba contra sus totales: un importe mal leído la bloquea entera", () => {
+  eq(rpValidarPlanilla(rpLecturaEj()).length, 0);
+  const L = rpLecturaEj(); L.empleados[1].conceptos[5].deduccion = -76.66;
+  const err = rpValidarPlanilla(L);
+  eq(err.some(e => /Berta Dos: los conceptos suman/.test(e)), true);
+  const R = rpArmarPlanilla(L, rpGeneralEj(), rpInternasEj(), []);
+  eq(rpArchivo(R), null, "no sale nada");
+});
+test("el encabezado dice quién paga y la fecha la quincena", () => {
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
+  eq(R.empresa + "|" + R.q + "|" + R.mes, "SOLDEMI|2|10");
+});
+test("ISR y «descuento de préstamo» no se pagan; el Seguro Social (columna Retención) no se mira", () => {
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
+  eq(R.noSePagan.map(it => it.monto).join(","), "10,10,20");
+  eq(/I\.S\.R/.test(R.noSePagan[0].motivo), true);
+});
+test("teléfono, refresquería y Son Import: una línea por empresa que cobra, con su desglose", () => {
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
+  eq(R.internas.map(g => g.fila.nombre + ":" + g.monto + ":" + g.desc).join(" | "),
+     "SHOPPING CENTER:20:SEG DE NOV TELEFONO | SON IMPORT:15:SEG DE NOV SON IMPORT | SHOPPING MARKET:52.4:SEG DE NOV REFRESQUERIA");
+  eq(R.internas[2].desglose.map(it => it.empleado + " " + it.monto).join(", "), "Berta Dos 36.55, Carla Tres 15.85");
+  eq(/Berta Dos  36\.55/.test(rpDesgloseTexto(R, "x.csv")), true);
+});
+test("si la empresa que paga es la que cobra, ese descuento no se paga", () => {
+  const L = rpLecturaEj(); L.empresa = "SHOPPING CENTER BUILDING, S.A. (100)";
+  const R = rpArmarPlanilla(L, rpGeneralEj(), rpInternasEj(), []);
+  eq(R.internas.some(g => g.cobrador === "SHOPPING CENTER"), false);
+  eq(R.noSePagan.some(it => /misma empresa/.test(it.motivo) && it.monto === 20), true);
+});
+test("el préstamo de un banco se cruza con la plantilla general por acreedor y persona", () => {
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
+  eq(R.externas.length, 1);
+  eq(R.externas[0].fila.cuenta + "|" + R.externas[0].desc, "100000000077|SEG DE NOV BERTA DOS");
+});
+test("un préstamo que no está en la plantilla general, o con otro monto, queda pendiente con alerta", () => {
+  let R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
+  eq(R.pendientes.some(it => it.empleado === "Carla Tres" && /no está en la plantilla general/.test(it.motivo)), true);
+  const G = rpGeneralEj(); G[0].monto = "80.00";
+  R = rpArmarPlanilla(rpLecturaEj(), G, rpInternasEj(), []);
+  eq(R.externas.length, 0);
+  eq(R.pendientes.some(it => /no coincide/.test(it.motivo) && it.monto === 77.66), true);
+});
+test("sin la cuenta de la empresa que cobra, su desglose queda pendiente", () => {
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj().filter(f => f.nombre !== "SHOPPING MARKET"), []);
+  eq(R.internas.some(g => g.cobrador === "SHOPPING MARKET"), false);
+  eq(R.pendientes.filter(it => /SHOPPING MARKET/.test(it.motivo)).length, 2);
+});
+test("los salarios quedan pendientes hasta tener las cuentas de los empleados", () => {
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
+  eq(R.salarios.map(s => s.monto).join(","), "322.79,193.95,260.35");
+});
+test("el archivo: préstamos primero, una línea por empresa que cobra, formato de Banistmo", () => {
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
+  const a = rpArchivo(R);
+  eq(a.charCodeAt(0), 0xFEFF); eq(a.slice(-2), "\r\n");
+  const l = a.slice(1).split("\r\n");
+  eq(l[0], "8NT2;BANCO NACIONAL;100000000077;13;77.66;52;SEG DE NOV BERTA DOS");
+  eq(l[3], "700000323;SHOPPING MARKET;20000000000003;1494;52.4;22;SEG DE NOV REFRESQUERIA", "el RUC va sin guiones, como en la plantilla general");
+  cerca(rpTotal(R), 165.06);
+});
+test("lo que ya salió en un archivo de esta planilla no se vuelve a incluir", () => {
+  const R1 = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
+  const ya = R1.externas.map(i => i.clave).concat(...R1.internas.map(g => g.desglose.map(i => i.clave)));
+  const R2 = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), ya);
+  eq(R2.externas.length + R2.internas.length, 0); eq(R2.yaPagadas, 5);
+  eq(rpArchivo(R2), null);
+});
+test("una descripción sin regla queda pendiente, no se adivina", () => {
+  const L = rpLecturaEj(); L.empleados[0].conceptos.push({ descripcion: "CUOTA SINDICAL", ingreso: 0, deduccion: -5, retencion: 0 });
+  L.empleados[0].neto = 317.79; L.totales.deduccion = -250.54; L.totales.neto = 772.09;
+  const R = rpArmarPlanilla(L, rpGeneralEj(), rpInternasEj(), []);
+  eq(R.errores.length, 0);
+  eq(R.pendientes.some(it => it.descripcion === "CUOTA SINDICAL" && /No hay regla/.test(it.motivo)), true);
+});
+testAsync("la planilla llega de la base, se muestra, y al descargar se anota lo que salió", async () => {
+  const F = baseFalsa({ "retenciones/GENERAL": { empresa: "GENERAL", orden: 0, filas: rpGeneralEj().map(rbFilaGuardable) },
+    "internas/GENERAL": { filas: rpInternasEj() },
+    "planillas/wa-1-2": { lectura: rpLecturaEj(), archivo: "https://malo.example/x.pdf", nombre: "<b>N</b>", recibido: "2026-11-30 10:00", extra: "se conserva" } });
+  rbBaseReiniciar(); global.claude = { use: n => Promise.resolve(n === "db" ? F.db : (n === "downloads" ? { save: () => Promise.resolve(true) } : null)) };
+  Object.assign(STATE.mod5, { filas: null, generadas: null, internas: null, planillas: [] });
+  STATE.view = "modulo5"; renderModulo5(); await ppTic();
+  eq(rbBaseLista(), true);
+  const h = app.innerHTML;
+  eq(/SOLDEMI · 2ª quincena de noviembre 2026/.test(h), true);
+  eq(/malo\.example/.test(h), false); eq(h.indexOf("<b>N</b>"), -1);
+  eq(/no está en la plantilla general/.test(h), true);
+  const p = STATE.mod5.planillas[0];
+  const R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas);
+  R.externas.forEach(it => p.pagadas.push(it.clave)); p.descargas.push({ fecha: "hoy", archivo: "x.csv", total: 165.06 });
+  await rpEscribirPlanilla(p); await ppTic();
+  const d = F.docs.get("planillas/wa-1-2");
+  eq(d.pagadas.length, 1); eq(d.extra, "se conserva");
+  delete global.claude; rbBaseReiniciar(); STATE.view = "menu"; Object.assign(STATE.mod5, { filas: null, generadas: null, internas: null, planillas: [] });
+});
+
 /* --- resumen --- */
 asincronas.then(() => {
   console.log("\n" + "=".repeat(52));

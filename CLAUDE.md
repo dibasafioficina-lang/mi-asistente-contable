@@ -60,7 +60,7 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 | 2 | Revisión de movimientos pendientes | Pendiente de definir |
 | 3 | Conciliador de auxiliares | Pendiente de definir |
 | 4 | Plantilla de pagos STG | Construido — plantilla madre compartida y editable, generador del archivo, lectura de facturas desde fotos y entrada automática desde WhatsApp. Ver abajo |
-| 5 | Plantilla de pagos Banistmo | Retenciones de planilla construidas con una plantilla general (26-nov-2026); la lectura de la planilla (que dice qué empresa paga) y los pagos a proveedores por Banistmo, pendientes. Ver abajo |
+| 5 | Plantilla de pagos Banistmo | Retenciones de planilla: plantilla general (26-nov-2026) y lectura de la planilla en PDF que llega por WhatsApp (30-nov-2026). Pendientes: las cuentas de los empleados (salarios) y los pagos a proveedores por Banistmo. Ver abajo |
 
 ### Módulo 1 — Conciliador Caja y Banco
 
@@ -98,7 +98,7 @@ Arma el archivo de pagos que se sube al banco, **uno por razón social** (la ofi
 - La lista de beneficiarios es compartida entre empresas y **un proveedor tiene una sola cuenta**.
 - **La plantilla madre tiene que estar siempre**, sin subirla en cada sesión, y poder agregarse y editarse desde la app.
 - **El equipo usa la app dentro de claude.ai**, no en GitHub Pages. Por eso se comparte con la base de datos de la propia página (permiso `db`) y las fotos entran por una tarea programada de Claude que lee LetsBot. No hace falta Supabase ni claves de API.
-- LetsBot cuesta USD 69.99 al mes (complemento API + MCP) más el plan base desde el 30-nov-2026; la tarea programada depende de ese conector. El bot automático de LetsBot está activado y conviene apagarlo.
+- LetsBot: plan Lite + complemento API + MCP, USD 76.34 al mes con impuesto (pagado desde el 30-nov-2026, renovación automática); la tarea programada depende de ese conector. El bot automático de LetsBot está activado y conviene apagarlo.
 
 **La plantilla madre** son los mismos `.txt` que hoy se editan a mano: el nombre de la empresa solo en una línea y debajo sus beneficiarios (`cuenta,PAGO DE PROVEEDOR nombre,banco`). Medidos el 16-nov-2026: 876 líneas, 22 empresas, 631 cuentas. Se digitan a mano y traen todas las variantes — `ppParsearLinea()` las lee y `ppParsearPlantilla()` reporta lo que encontró:
 
@@ -137,7 +137,7 @@ Los dos controles que importan son los de la **cuenta**, que es lo único que mu
 
 **Las facturas de WhatsApp entran solas** por una tarea programada de Claude (lunes a viernes a las 11:36 y 17:36, sábados a las 13:36, hora de Panamá), que corre en el entorno `mi-asistente-contable` con el conector de LetsBot: lee los mensajes nuevos del número, transcribe cada factura, sube la foto como asset de la página y deja un documento en `bandeja`. **No cruza ni arma pagos**: eso lo hace la página, con la plantilla y los mismos guards de la lectura manual (`ppCruzarFactura`), y lo confirma una persona. Decidido con Diba: lo que sube LetsBot queda guardado y a la vista de todo el equipo **hasta que la plantilla se marca como generada**; ahí el pago se borra con todo lo suyo. Las fotos ya sin pago quedan en el almacén de la página sin que nada las muestre — limpiarlas es una tarea aparte.
 
-- La tarea **salta los comprobantes de transferencia** (un pago ya hecho, no una factura por pagar) y **deja entrar las cotizaciones**: se pagan como anticipo (decidido con Diba, 16-nov-2026). Corre cada hora en el minuto 36 y la línea 0 de sus instrucciones la deja trabajar solo lunes a viernes a las 11 y a las 17, y sábados a las 13 (el menú de tareas no permite elegir un rango).
+- La tarea **salta los comprobantes de transferencia** (un pago ya hecho, no una factura por pagar) y **deja entrar las cotizaciones**: se pagan como anticipo (decidido con Diba, 16-nov-2026). Corre **cada hora** en el minuto 36, todos los días (Diba quitó la línea 0 que la limitaba a las 11 y las 17, 26-nov-2026). Cada corrida sin nada nuevo cuesta unos USD 0.30–0.40.
 
 **La plantilla guardada** (`ppFilas`, `ppImportar`, `ppEditarBeneficiario`). Los `.txt` son solo la forma de cargarla la primera vez; después vive en la app:
 
@@ -217,6 +217,30 @@ Arma el `.csv` que se sube a la banca en línea de **Banistmo**. Diba (26-nov-20
 
 **La base:** `retenciones/GENERAL` (`{ empresa:"GENERAL", orden, filas:[{id,ruc,entidad,cuenta,ruta,tipo,persona,monto,frecuencia,noUsar}] }`) y `retgen/<empresa>-<AAAA>-<MM>-q<1|2>` (`{empresa, fecha, total, lineas, archivo, ts, ids}`), que anota que ese archivo ya se bajó y con qué líneas: la segunda vez se avisa, porque subirlo dos veces paga las retenciones dos veces. Mismas reglas que la base de STG; además, un documento que llega **sin ninguna línea válida** no se borra al primer cambio de otra empresa. Como página suelta: `retencionesBanistmoMod5` y `retgenMod5` en `localStorage`.
 
+**La planilla** (`rpArmarPlanilla`), pedido de Diba (30-nov-2026) con la de SOLDEMI de la II quincena de noviembre. Llega **siempre en PDF** por el WhatsApp de la oficina; la tarea programada la reconoce por el texto «INFORME DE PLANILLA», la transcribe del texto del PDF (`pdftotext -layout`) y la deja en `planillas/<id>`. La página hace todo lo demás:
+
+- **Primero se comprueba la transcripción** (`rpValidarPlanilla`): los conceptos de cada empleado tienen que sumar su neto y la suma de todos dar el «Total Acumulado» del pie. Si algo no cuadra, **no se usa nada** de esa planilla: un número mal leído es plata mal enviada.
+- El **encabezado** dice qué empresa paga (`SOLDEMI, S.A. (539)` → SOLDEMI) y la **fecha** la quincena (≤15 → 1ª).
+- Solo se mira la columna **Deducción**; la de Retención es el Seguro Social y el Educativo, que no van.
+- Las reglas (`rpClasificar`), en este orden:
+
+| Deducción | Qué se hace |
+|---|---|
+| Retenciones de **I.S.R.** | no se paga |
+| **Teléfono** | a Shopping Center (Building) |
+| **Refresquería** | a Shopping Market |
+| **Son Import** | a Son Import, S.A. |
+| un banco o financiera de la plantilla general | a favor del acreedor, cruzado por acreedor **y** persona; con monto distinto, **alerta y pendiente** |
+| un banco que no está en la plantilla general (`BANCO GENERAL PRESTAMO BANCARIO`) | **alerta y pendiente** |
+| «descuento de **préstamo**» sin banco | no se paga (préstamo interno) |
+| cualquier otra | **alerta y pendiente**: no se adivina |
+
+- Teléfono, refresquería y Son Import van en **una línea por empresa que cobra** (`SEG DE NOV REFRESQUERIA`, 52.40), con el **desglose por empleado** en pantalla y descargable aparte, para aplicar los recibos. Si la empresa que paga **es** la que cobra, ese descuento no se paga.
+- Las cuentas de esas empresas son la **plantilla de empresas internas** (`internas/GENERAL`, archivo `ruc;nombre;cuenta;ruta;monto;tipo`; el monto no se usa). El RUC viene con guiones y se escribe sin ellos, como en la plantilla general.
+- Los **salarios netos** van en el mismo archivo con `SEG QUINC NOV <NOMBRE>`; mientras no esté la plantilla de cuentas de los empleados, quedan pendientes.
+- Lo que sale en un archivo queda anotado en la planilla (`pagadas`, por empleado + descripción + monto) y **no se vuelve a incluir**: lo pendiente se puede pagar después, cuando se resuelve, en otro archivo.
+- La SOLDEMI real dio: Banco Nacional 77.66 (cruzado), Shopping Center 20, Son Import 15, Shopping Market 52.40 (36.55 + 15.85) — 165.06 en 4 líneas —, Banco General 40.48 pendiente por no estar en la plantilla, I.S.R. 10 y dos préstamos internos (10 y 20) sin pagar.
+
 **St. Georges no tiene límite de caracteres** en la descripción (Diba, 19-nov-2026): por eso la línea agrupada de STG no se recorta.
 
 ### Respaldo en Supabase
@@ -226,7 +250,7 @@ Proyecto `mi-asistente-contable` (`viovliwwckbhluqcdnhi`, us-east-1). Esquema `r
 - `respaldo.docs` (la última versión de cada documento de la base de la página), `respaldo.historial` (cada versión que cambió) y `respaldo.corridas`.
 - `respaldo.guardar(coleccion, doc_id, version, actualizado, datos)` devuelve `igual`/`nuevo`/`cambiado`; `respaldo.marcar_borrado(coleccion, doc_id)` marca lo que desapareció sin borrarlo.
 - Carga inicial el 26-nov-2026: 22 plantillas, 192 pagadas, el cursor de WhatsApp. La diaria la hace la tarea programada (paso 7 de sus instrucciones), la primera corrida desde las 17:00 que no encuentre respaldo de ese día. Necesita el conector de Supabase en la tarea.
-- Las colecciones del módulo 5 (`retenciones`, `retgen`) entran al respaldo desde el 30-nov-2026: están en el `check` de `respaldo.docs` (migración `respaldo_colecciones_retenciones`) y en el paso 7 de la tarea. **Una colección nueva en la base de la página hay que sumarla en los dos lados**, o el respaldo la salta sin avisar.
+- Las colecciones del módulo 5 (`retenciones`, `retgen`, `internas`, `planillas`) entran al respaldo desde el 30-nov-2026: están en el `check` de `respaldo.docs` (migración `respaldo_colecciones_retenciones`) y en el paso 7 de la tarea. **Una colección nueva en la base de la página hay que sumarla en los dos lados**, o el respaldo la salta sin avisar.
 - La tarea tiene los conectores de LetsBot **y** Supabase desde el 30-nov-2026; sin el de Supabase el paso 7 se salta y lo dice en el resumen («SIN CONECTOR SUPABASE»).
 
 ## Cómo se comporta cada banco (validado con datos de producción)
