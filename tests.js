@@ -7342,22 +7342,59 @@ test("el préstamo de un banco se cruza con la plantilla general por acreedor y 
   eq(R.externas.length, 1);
   eq(R.externas[0].fila.cuenta + "|" + R.externas[0].desc, "100000000077|SEG DE NOV BERTA DOS");
 });
-test("un préstamo que no está en la plantilla general, o con otro monto, queda pendiente con alerta", () => {
-  let R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
+test("un préstamo que no está en la plantilla general queda pendiente con alerta", () => {
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
   eq(R.pendientes.some(it => it.empleado === "Carla Tres" && /no está en la plantilla general/.test(it.motivo)), true);
+});
+// Diba (30-nov-2026), corrigiendo la regla anterior: «obvia el monto que diga la plantilla, siempre guiate con
+// la retención que indica la planilla». Antes un monto distinto dejaba la línea pendiente.
+test("el monto lo manda la planilla: si la plantilla dice otro, se paga el de la planilla y se avisa", () => {
   const G = rpGeneralEj(); G[0].monto = "80.00";
-  R = rpArmarPlanilla(rpLecturaEj(), G, rpInternasEj(), []);
-  eq(R.externas.length, 0);
-  eq(R.pendientes.some(it => /no coincide/.test(it.motivo) && it.monto === 77.66), true);
+  const R = rpArmarPlanilla(rpLecturaEj(), G, rpInternasEj(), []);
+  eq(R.externas.length, 1); eq(R.externas[0].monto, 77.66);
+  eq(/80\.00: se paga lo que retiene la planilla/.test(R.externas[0].nota), true);
+  eq(R.pendientes.some(it => /BANCO NACIONAL/.test(it.descripcion)), false);
 });
 test("sin la cuenta de la empresa que cobra, su desglose queda pendiente", () => {
   const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj().filter(f => f.nombre !== "SHOPPING MARKET"), []);
   eq(R.internas.some(g => g.cobrador === "SHOPPING MARKET"), false);
   eq(R.pendientes.filter(it => /SHOPPING MARKET/.test(it.motivo)).length, 2);
 });
-test("los salarios quedan pendientes hasta tener las cuentas de los empleados", () => {
+test("sin la plantilla de colaboradores, los salarios quedan pendientes", () => {
   const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
-  eq(R.salarios.map(s => s.monto).join(","), "322.79,193.95,260.35");
+  eq(R.salarios.length, 0);
+  eq(R.pendientes.filter(it => /colaboradores no está cargada/.test(it.motivo)).map(it => it.monto).join(","), "322.79,193.95,260.35");
+});
+// Formato del archivo real «plantilla general de colaboradores banistmo» (30-nov-2026): el del pago de
+// planilla de Banistmo, aparte del de retenciones (Diba). La Ñ llega rota como «n» minúscula (ANA MUnOZ).
+const rpColabEj = () => rpParsearColaboradores("\uFEFF4000000001;0;2DA QUINCENA DE NOVIEMBRE;ANA UNO;ana@x.com\r\n4000000002;0;2da Quincena de Octubre;BERTA DOS;b@x.com\r\n4000000004;0;SEGUNDA DE OCT;CARLA TRES;c@x.com\r\n4000000005;0;SEGUNDA DE OCT;JOSE PEnA;j@x.com\r\n").filas;
+test("los salarios van en un archivo aparte, con el formato de planilla de Banistmo", () => {
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), [], rpColabEj());
+  eq(R.salarios.length, 3);
+  const a = rpArchivoSalarios(R);
+  eq(a.charCodeAt(0), 0xFEFF); eq(a.slice(-2), "\r\n");
+  eq(a.slice(1).split("\r\n")[0], "4000000001;322.79;2DA QUINCENA DE NOVIEMBRE;ANA UNO;ana@x.com");
+  cerca(rpTotalSalarios(R), 777.09, "la suma de los netos es el neto del pie");
+  eq(rpNombreArchivoSalarios("soldemi", new Date(2026, 10, 30)), "PLANILLA DE SOLDEMI NOV 30.csv");
+  eq(rpDescQuincena(1, 10), "1RA QUINCENA DE NOVIEMBRE");
+});
+test("el colaborador se busca por nombre, con la Ñ rota; sin uno inequívoco el salario queda pendiente", () => {
+  eq(rpColaboradorDe("José Peña", rpColabEj()).length, 1);
+  const cs = rpColabEj(); cs.push(rpColaboradorValido({ cuenta: "4000000009", nombre: "ANA UNO", correo: "" }));
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), [], cs);
+  eq(R.salarios.some(s => s.empleado === "Ana Uno"), false);
+  eq(R.pendientes.some(it => it.empleado === "Ana Uno" && /2 colaboradores/.test(it.motivo)), true);
+});
+// Diba (30-nov-2026): Caja de Ahorros guarda en la plantilla el monto del mes; la planilla descuenta la
+// mitad cada quincena (63.38 de 126.76, 81.85 de 163.70, 45 de 90).
+test("Caja de Ahorros: la planilla descuenta la mitad del monto mensual de la plantilla", () => {
+  const G = rbParsearArchivo("8NT1;CAJA DE AHORROS;4400000001;770;126.76;52;BERTA DOS\r\n8NT3;BANCO NACIONAL;100000000078;13;80;52;BERTA DOS").filas;
+  const L = rpLecturaEj(); L.empleados[1].conceptos[5].descripcion = "CAJA DE AHORROS HIPOTECA"; L.empleados[1].conceptos[5].deduccion = -63.38;
+  L.empleados[1].neto = 208.23; L.totales.deduccion = -231.26; L.totales.neto = 791.37;
+  const R = rpArmarPlanilla(L, G, rpInternasEj(), []);
+  eq(R.errores.length, 0);
+  eq(R.externas.length, 1); eq(R.externas[0].monto, 63.38, "se paga lo que descuenta la planilla");
+  eq(rpMontoCuadra(G[1], 40), false, "la mitad vale solo para Caja de Ahorros");
 });
 test("el archivo: préstamos primero, una línea por empresa que cobra, formato de Banistmo", () => {
   const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), []);
@@ -7394,6 +7431,7 @@ testAsync("la planilla llega de la base, se muestra, y al descargar se anota lo 
   eq(/SOLDEMI · 2ª quincena de noviembre 2026/.test(h), true);
   eq(/malo\.example/.test(h), false); eq(h.indexOf("<b>N</b>"), -1);
   eq(/no está en la plantilla general/.test(h), true);
+  eq(/colaboradores no está cargada/.test(h), true);
   const p = STATE.mod5.planillas[0];
   const R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas);
   R.externas.forEach(it => p.pagadas.push(it.clave)); p.descargas.push({ fecha: "hoy", archivo: "x.csv", total: 165.06 });

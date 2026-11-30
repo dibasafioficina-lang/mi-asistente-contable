@@ -60,7 +60,7 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 | 2 | Revisión de movimientos pendientes | Pendiente de definir |
 | 3 | Conciliador de auxiliares | Pendiente de definir |
 | 4 | Plantilla de pagos STG | Construido — plantilla madre compartida y editable, generador del archivo, lectura de facturas desde fotos y entrada automática desde WhatsApp. Ver abajo |
-| 5 | Plantilla de pagos Banistmo | Retenciones de planilla: plantilla general (26-nov-2026) y lectura de la planilla en PDF que llega por WhatsApp (30-nov-2026). Pendientes: las cuentas de los empleados (salarios) y los pagos a proveedores por Banistmo. Ver abajo |
+| 5 | Plantilla de pagos Banistmo | Retenciones de planilla (plantilla general, 26-nov-2026) y lectura de la planilla en PDF que llega por WhatsApp, con el archivo de retenciones y el de salarios aparte (30-nov-2026). Pendiente: los pagos a proveedores por Banistmo. Ver abajo |
 
 ### Módulo 1 — Conciliador Caja y Banco
 
@@ -190,7 +190,7 @@ Las pruebas usan **cuentas ficticias**: las de los beneficiarios no se guardan e
 
 ### Módulo 5 — Plantilla de pagos Banistmo
 
-Arma el `.csv` que se sube a la banca en línea de **Banistmo**. Diba (26-nov-2026): por Banistmo se pagan **retenciones de planilla y proveedores**. Por ahora está construida la parte de **retenciones**; la de proveedores muestra «En preparación». Para retenciones y salarios, Diba va a compartir **la planilla** para leer los montos de ahí en vez de las facturas: todavía no está.
+Arma el `.csv` que se sube a la banca en línea de **Banistmo**. Diba (26-nov-2026): por Banistmo se pagan **retenciones de planilla y proveedores**. Están construidas las **retenciones y los salarios**, que salen de **la planilla** (ver abajo); la parte de proveedores muestra «En preparación».
 
 **El formato** (archivo real «RETENCION DE BLVD OCT 28.csv»):
 
@@ -230,15 +230,18 @@ Arma el `.csv` que se sube a la banca en línea de **Banistmo**. Diba (26-nov-20
 | **Teléfono** | a Shopping Center (Building) |
 | **Refresquería** | a Shopping Market |
 | **Son Import** | a Son Import, S.A. |
-| un banco o financiera de la plantilla general | a favor del acreedor, cruzado por acreedor **y** persona; con monto distinto, **alerta y pendiente** |
+| un banco o financiera de la plantilla general | a favor del acreedor, cruzado por acreedor **y** persona. **El monto es siempre el de la planilla** (Diba, 30-nov-2026, corrigiendo la regla de «monto distinto → pendiente»): el de la plantilla es referencia, desempata entre dos retenciones de la misma persona y, si difiere, se avisa sin frenar |
 | un banco que no está en la plantilla general (`BANCO GENERAL PRESTAMO BANCARIO`) | **alerta y pendiente** |
 | «descuento de **préstamo**» sin banco | no se paga (préstamo interno) |
 | cualquier otra | **alerta y pendiente**: no se adivina |
 
 - Teléfono, refresquería y Son Import van en **una línea por empresa que cobra** (`SEG DE NOV REFRESQUERIA`, 52.40), con el **desglose por empleado** en pantalla y descargable aparte, para aplicar los recibos. Si la empresa que paga **es** la que cobra, ese descuento no se paga.
 - Las cuentas de esas empresas son la **plantilla de empresas internas** (`internas/GENERAL`, archivo `ruc;nombre;cuenta;ruta;monto;tipo`; el monto no se usa). El RUC viene con guiones y se escribe sin ellos, como en la plantilla general.
-- Los **salarios netos** van en el mismo archivo con `SEG QUINC NOV <NOMBRE>`; mientras no esté la plantilla de cuentas de los empleados, quedan pendientes.
+- **Caja de Ahorros** guarda en la plantilla el monto **del mes** y la planilla descuenta la **mitad** cada quincena (63.38 de 126.76, 81.85 de 163.70, 45 de 90); `rpMontoCuadra` lo reconoce. Solo para Caja de Ahorros.
+- Los **salarios netos** van en un **archivo aparte** (Diba, 30-nov-2026): el de **pago de planilla de Banistmo**, con el formato de la «plantilla general de colaboradores» — `cuenta;monto;2DA QUINCENA DE NOVIEMBRE;NOMBRE;correo`, cuentas de Banistmo, sin RUC ni ruta, BOM + CRLF + salto final. Nombre: `PLANILLA DE SHOPPING CENTER BUILDING NOV 30.csv`. El colaborador se busca **por nombre** (la plantilla no trae cédula; la Ñ llega rota como `MUnOZ`); con dos que coinciden, o ninguno, el salario queda pendiente. Los colaboradores viven en `internas/COLABORADORES` (263 cargados el 30-nov-2026), junto a las empresas internas, para que entren al respaldo y la tarea no pueda escribirlos.
+- Los nombres recortados de la plantilla general (`DARITZACEDENO`, `GLENDYS CONCEP`, `GRISELDA SALDA`, `GUADALIPE BATISTA`) se corrigieron con el nombre completo (30-nov-2026): sin eso, el cruce por persona no los encontraba.
 - Lo que sale en un archivo queda anotado en la planilla (`pagadas`, por empleado + descripción + monto) y **no se vuelve a incluir**: lo pendiente se puede pagar después, cuando se resuelve, en otro archivo.
+- La de **Shopping Center Building** (II nov, 42 empleados, neto 10,978.83) dio 11 líneas de retenciones por 1,010.80 y 30 salarios por 8,157.23; quedaron pendientes 12 salarios sin cuenta en la plantilla de colaboradores, Maickol Valdez (Banistmo) y Marilyn Aviles (Banco General), que no están en la plantilla general.
 - La SOLDEMI real dio: Banco Nacional 77.66 (cruzado), Shopping Center 20, Son Import 15, Shopping Market 52.40 (36.55 + 15.85) — 165.06 en 4 líneas —, Banco General 40.48 pendiente por no estar en la plantilla, I.S.R. 10 y dos préstamos internos (10 y 20) sin pagar.
 
 **St. Georges no tiene límite de caracteres** en la descripción (Diba, 19-nov-2026): por eso la línea agrupada de STG no se recorta.

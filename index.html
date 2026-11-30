@@ -580,7 +580,7 @@ var STATE = {
   mod4:{ filas:null, plantilla:undefined, importe:null, editando:null, sinGuardar:false, empresa:"", q:"", plegados:{}, madreAbierta:false,
          alta:{ abierta:false, empresa:"", cuenta:"", nombre:"", banco:"", error:"" }, pagos:null, descargas:{}, errorForm:"", fotos:[], bandeja:[], minis:{}, leyendo:false,
          form:{ empresa:"", benef:"", factura:"", monto:"", todas:false } },
-  mod5:{ filas:null, generadas:null, internas:null, planillas:[], planillaAbierta:"", importeInternas:null, madreAbierta:false, sinGuardar:false, importe:null, filtro:"", errorGen:"",
+  mod5:{ filas:null, generadas:null, internas:null, colaboradores:null, importeColab:null, planillas:[], planillaAbierta:"", importeInternas:null, madreAbierta:false, sinGuardar:false, importe:null, filtro:"", errorGen:"",
          alta:{ ruc:"", entidad:"", cuenta:"", ruta:"", persona:"", monto:"", tipo:"52", error:"" },
          gen:{ empresa:"", q:(new Date().getDate()<=15?1:2), mes:new Date().getMonth(), anio:new Date().getFullYear(), ajustes:{} } },
   parsed:{},
@@ -615,7 +615,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.11.21";
+var APP_VERSION = "2026.11.22";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -9705,8 +9705,8 @@ function rbIniciarBase(){
   B.iniciada = true;
   var c = typeof window!=="undefined" ? window.claude : null;
   if(!c || typeof c.use!=="function"){ B.estado = "local"; return; }
-  B.estado = "conectando"; m.filas = []; m.generadas = {}; m.internas = []; m.planillas = [];
-  function aLocal(){ B.estado = "local"; m.filas = null; m.generadas = null; m.internas = null; m.planillas = []; rbAlCambiarBase(); }
+  B.estado = "conectando"; m.filas = []; m.generadas = {}; m.internas = []; m.colaboradores = []; m.planillas = [];
+  function aLocal(){ B.estado = "local"; m.filas = null; m.generadas = null; m.internas = null; m.colaboradores = null; m.planillas = []; rbAlCambiarBase(); }
   c.use("db").then(function(db){
     if(!db){ aLocal(); return; }
     B.db = db; B.estado = "compartida";
@@ -9730,7 +9730,8 @@ function rbIniciarBase(){
      «descuento de Son Import» a Son Import, S.A.: UNA línea por empresa que cobra, con el desglose por
      empleado aparte, para aplicar los recibos. Si la empresa que paga es la misma que cobra, no se paga.
    - Los bancos y financieras (préstamos) van a favor de ellos mismos: se cruzan con la plantilla general
-     de retenciones. Si no están en ella, o el monto no coincide, generan una ALERTA y quedan pendientes.
+     de retenciones por acreedor y persona; si no están en ella, generan una ALERTA y quedan pendientes. El
+     monto es SIEMPRE el que retiene la planilla (Diba, 30-nov-2026): el de la plantilla es referencia.
    - Los salarios netos van en el mismo archivo, con «SEG QUINC NOV <NOMBRE>»; las cuentas de los
      empleados las va a pasar Diba (hasta entonces quedan pendientes).
    Un número transcrito de una foto o un PDF es un dato sin confianza: antes de usar nada se comprueba que
@@ -9853,8 +9854,15 @@ function rpClaveLinea(empleado, desc, monto){ return rbTexto(empleado)+"|"+rbTex
 
 /* La planilla entera → lo que va al archivo, lo que queda pendiente y lo que no se paga.
    `pagadas` son las claves de lo que ya salió en un archivo de esta planilla. */
-function rpArmarPlanilla(L, filasGenerales, internas, pagadas){
-  var R = { errores:rpValidarPlanilla(L), empresa:"", q:0, mes:0, anio:0, externas:[], internas:[], pendientes:[], noSePagan:[], salarios:[], yaPagadas:0 };
+// ¿El monto de la planilla es el de esta retención? Caja de Ahorros guarda en la plantilla el monto del MES y
+// la planilla descuenta la mitad cada quincena (Diba, 30-nov-2026: 63.38 de 126.76, 81.85 de 163.70, 45 de 90).
+function rpMontoCuadra(fila, monto){
+  var p = rpCentavos(fila.monto), m = rpCentavos(monto);
+  if(p===m) return true;
+  return rpSignificativas(fila.entidad).join(" ")==="CAJA AHORROS" && p===2*m;
+}
+function rpArmarPlanilla(L, filasGenerales, internas, pagadas, colaboradores){
+  var R = { errores:rpValidarPlanilla(L), empresa:"", q:0, mes:0, anio:0, externas:[], internas:[], pendientes:[], noSePagan:[], salarios:[], yaPagadas:0, yaSalarios:0 };
   if(R.errores.length) return R;
   R.empresa = rpEmpresaDeEncabezado(L.empresa);
   var f = L.fecha.split("-"); R.anio = +f[0]; R.mes = +f[1]-1; R.q = (+f[2])<=15 ? 1 : 2;
@@ -9884,25 +9892,31 @@ function rpArmarPlanilla(L, filasGenerales, internas, pagadas){
       if(!k.candidatas.length){ item.motivo = "Este préstamo no está en la plantilla general de retenciones: agregalo con su cuenta"; R.pendientes.push(item); return; }
       var ps = rpPersonaEn(k.candidatas, nombre).filter(function(x){ return !usadas[x.id]; });
       if(!ps.length){ item.motivo = "Ninguna retención de "+k.candidatas[0].entidad+" en la plantilla general es de "+nombre; R.pendientes.push(item); return; }
-      if(ps.length>1){ var exactas = ps.filter(function(x){ return rpCentavos(x.monto)===rpCentavos(monto); }); if(exactas.length===1) ps = exactas; }
+      if(ps.length>1){ var exactas = ps.filter(function(x){ return rpMontoCuadra(x, monto); }); if(exactas.length===1) ps = exactas; }
       if(ps.length>1){ item.motivo = "Hay "+ps.length+" retenciones de "+nombre+" en "+k.candidatas[0].entidad+" y no se sabe cuál es"; R.pendientes.push(item); return; }
       var fila = ps[0];
-      if(rpCentavos(fila.monto)!==rpCentavos(monto)){
-        item.motivo = "El monto no coincide: la planilla dice "+fmt(monto)+" y la plantilla general "+(fila.monto ? fmt(parseFloat(fila.monto)) : "no tiene monto");
-        item.fila = fila; R.pendientes.push(item); return;
-      }
+      // El monto lo manda SIEMPRE la planilla (Diba, 30-nov-2026): el de la plantilla general es solo
+      // referencia y sirve para elegir entre dos retenciones de la misma persona. Si difiere, se avisa.
+      if(!rpMontoCuadra(fila, monto)) item.nota = "La plantilla general dice "+(fila.monto ? fmt(parseFloat(fila.monto)) : "sin monto")+": se paga lo que retiene la planilla";
       usadas[fila.id] = 1;
       item.fila = fila; item.desc = rbDescripcion(fila, R.q, R.mes);
       R.externas.push(item);
     });
-    // Salario neto: hasta que esté la plantilla de cuentas de los empleados, queda pendiente.
+    // Salario neto: va en el archivo de planilla de Banistmo, aparte (Diba, 30-nov-2026), a la cuenta de la
+    // plantilla de colaboradores. Sin colaborador inequívoco, queda pendiente.
     var neto = rpCentavos(e.neto)/100;
     if(neto>0){
       var s = { empleado:nombre, cedula:ppLimpio(e.cedula), monto:neto, descripcion:"Salario neto" };
       s.clave = rpClaveLinea(nombre, "SALARIO NETO", neto);
-      if(ya[s.clave]){ R.yaPagadas++; return; }
-      s.motivo = "Falta la cuenta del empleado (la plantilla de cuentas de empleados todavía no está cargada)";
-      R.salarios.push(s);
+      if(ya[s.clave]){ R.yaSalarios++; return; }
+      var cs = rpColaboradorDe(nombre, colaboradores||[]);
+      if(cs.length===1){ s.fila = cs[0]; s.desc = rpDescQuincena(R.q, R.mes); R.salarios.push(s); }
+      else {
+        s.motivo = !(colaboradores||[]).length ? "Falta la cuenta: la plantilla de colaboradores no está cargada"
+          : cs.length ? "Hay "+cs.length+" colaboradores que coinciden con este nombre y no se sabe cuál es"
+          : "No está en la plantilla de colaboradores: agregalo con su cuenta";
+        R.pendientes.push(s);
+      }
     }
   });
   Object.keys(porCobrador).forEach(function(cob){
@@ -9929,6 +9943,46 @@ function rpArchivo(R){
 function rpTotal(R){
   return (R.externas.reduce(function(s, it){ return s + rpCentavos(it.monto); }, 0) + R.internas.reduce(function(s, g){ return s + g.centavos; }, 0))/100;
 }
+/* ---- Salarios: la plantilla de colaboradores y el archivo de planilla de Banistmo ----
+   Formato del archivo real «plantilla general de colaboradores banistmo» (30-nov-2026), que es el del pago
+   de planilla de Banistmo — otro archivo que el de retenciones (Diba):
+       cuenta;monto;2DA QUINCENA DE NOVIEMBRE;NOMBRE;correo
+   Cuentas de Banistmo, sin RUC, sin ruta y sin tipo. UTF-8 con BOM, CRLF y salto al final, como el de
+   retenciones. El colaborador se busca por NOMBRE: la plantilla no trae cédula. */
+var RP_COLAB_KEY = "colaboradoresMod5";
+function rpParsearColaboradores(texto){
+  var filas = [], errores = [];
+  String(texto||"").replace(/^\uFEFF/,"").split(/\r?\n/).forEach(function(l, i){
+    if(!l.trim() || l.indexOf(";")===-1) return;
+    var c = l.split(";");
+    if(c.length<4){ errores.push({ linea:i+1, motivo:"tiene "+c.length+" campos y se esperan 5 (cuenta;monto;descripción;nombre;correo)" }); return; }
+    var f = rpColaboradorValido({ cuenta:String(c[0]).replace(/[\s-]/g,""), nombre:c[3], correo:c[4]||"" });
+    if(!f){ errores.push({ linea:i+1, motivo:"la cuenta «"+c[0]+"» no es un número o falta el nombre" }); return; }
+    filas.push(f);
+  });
+  return { filas:filas, errores:errores };
+}
+function rpColaboradorValido(f){
+  if(!f || !/^\d{6,}$/.test(String(f.cuenta||"")) || !rbTexto(f.nombre)) return null;
+  return { id:String(f.id||rbId()), cuenta:String(f.cuenta), nombre:rbTexto(f.nombre), correo:ppLimpio(String(f.correo||"").replace(/[;"]/g,"")).slice(0,120) };
+}
+// El colaborador de un empleado de la planilla: mismo nombre (sin tildes ni Ñ); si no hay ninguno igual, uno
+// que coincida en todas las palabras del más corto, con al menos dos. Devuelve todos los que coinciden.
+function rpColaboradorDe(nombre, colaboradores){
+  var e = rpPalabras(nombre).join(" ");
+  var iguales = colaboradores.filter(function(f){ return rpPalabras(f.nombre).join(" ")===e; });
+  if(iguales.length) return iguales;
+  return rpPersonaEn(colaboradores.map(function(f){ return Object.assign({}, f, { persona:f.nombre }); }), nombre)
+    .map(function(x){ return colaboradores.filter(function(f){ return f.id===x.id; })[0]; });
+}
+function rpDescQuincena(q, mes){ return (q===1 ? "1RA" : "2DA")+" QUINCENA DE "+ppMayus(PP_MESES[mes]); }
+function rpArchivoSalarios(R){
+  if(R.errores.length || !R.salarios.length) return null;
+  return "\uFEFF" + R.salarios.map(function(s){ return [s.fila.cuenta, rbMontoBanco(s.monto), s.desc, s.fila.nombre, s.fila.correo].join(";"); }).join("\r\n") + "\r\n";
+}
+function rpTotalSalarios(R){ return R.salarios.reduce(function(t, s){ return t + rpCentavos(s.monto); }, 0)/100; }
+function rpNombreArchivoSalarios(empresa, fecha){ return "PLANILLA DE "+rbTexto(empresa)+" "+RB_MES3[fecha.getMonth()]+" "+fecha.getDate()+".csv"; }
+
 // El desglose para aplicar los recibos: una línea por empleado de cada empresa que cobra.
 function rpDesgloseTexto(R, archivo){
   var l = ["Desglose de "+archivo, "Empresa que paga: "+R.empresa+" · "+(R.q===1?"1ª":"2ª")+" quincena de "+PP_MESES[R.mes]+" "+R.anio, ""];
@@ -9958,6 +10012,27 @@ function rpGuardarInternas(){
   if(rbCompartida()){ if(RB_BASE.listo.internas) rbEscribir("internas/GENERAL", { filas:fs }); return; }
   guardarPref(RP_INTERNAS_KEY, fs);
 }
+// La plantilla de colaboradores vive en el mismo lugar que las empresas internas (internas/COLABORADORES): así
+// entra sola al respaldo y la tarea programada ya la tiene prohibida para escribir.
+function rpColaboradores(){
+  var m = STATE.mod5;
+  if(m.colaboradores===null){ var g = leerPrefs()[RP_COLAB_KEY]; m.colaboradores = (Array.isArray(g) ? g : []).map(rpColaboradorValido).filter(Boolean); }
+  return m.colaboradores;
+}
+function rpGuardarColaboradores(){
+  var fs = rpColaboradores().map(rpColaboradorValido).filter(Boolean);
+  if(rbCompartida()){ if(RB_BASE.listo.internas) rbEscribir("internas/COLABORADORES", { filas:fs }); return; }
+  guardarPref(RP_COLAB_KEY, fs);
+}
+function rpImportarColaboradores(texto){
+  var r = rpParsearColaboradores(texto), fs = rpColaboradores(), n = 0, rep = 0;
+  r.filas.forEach(function(f){
+    if(fs.some(function(x){ return x.cuenta===f.cuenta && x.nombre===f.nombre; })){ rep++; return; }
+    fs.push(f); n++;
+  });
+  STATE.mod5.importeColab = { nuevas:n, repetidas:rep, errores:r.errores };
+  if(n) rpGuardarColaboradores();
+}
 function rpImportarInternas(texto){
   var r = rpParsearInternas(texto), fs = rpInternas(), n = 0, rep = 0;
   r.filas.forEach(function(f){
@@ -9968,9 +10043,13 @@ function rpImportarInternas(texto){
   if(n) rpGuardarInternas();
 }
 function rpAlLlegarInternas(snap){
-  var fs = [];
-  snap.docs.forEach(function(d){ var x = d.data(); if(x && Array.isArray(x.filas)) x.filas.forEach(function(f){ var g = rpInternaValida(f); if(g && !fs.some(function(y){ return y.cuenta===g.cuenta && y.nombre===g.nombre; })) fs.push(g); }); });
-  STATE.mod5.internas = fs;
+  var fs = [], cs = [];
+  snap.docs.forEach(function(d){
+    var x = d.data(); if(!x || !Array.isArray(x.filas)) return;
+    if(d.id==="COLABORADORES") x.filas.forEach(function(f){ var g = rpColaboradorValido(f); if(g && !cs.some(function(y){ return y.cuenta===g.cuenta && y.nombre===g.nombre; })) cs.push(g); });
+    else if(d.id==="GENERAL") x.filas.forEach(function(f){ var g = rpInternaValida(f); if(g && !fs.some(function(y){ return y.cuenta===g.cuenta && y.nombre===g.nombre; })) fs.push(g); });
+  });
+  STATE.mod5.internas = fs; STATE.mod5.colaboradores = cs;
   if(!snap.metadata || snap.metadata.fromCache!==true) RB_BASE.listo.internas = true;
   rbAlCambiarBase();
 }
@@ -9982,7 +10061,7 @@ function rpAlLlegarPlanillas(snap){
     var x = d.data(); if(!x || typeof x!=="object" || !x.lectura || typeof x.lectura!=="object") return;
     ps.push({ id:d.id, crudo:x, lectura:x.lectura, nombre:ppLimpio(x.nombre||x.de||""), recibido:ppLimpio(x.recibido||"").slice(0,20),
               archivo:ppFotoId(x.archivo), pagadas:Array.isArray(x.pagadas) ? x.pagadas.filter(function(k){ return typeof k==="string"; }) : [],
-              descargas:Array.isArray(x.descargas) ? x.descargas.filter(function(z){ return z && typeof z==="object"; }).map(function(z){ return { fecha:ppLimpio(z.fecha||"").slice(0,40), archivo:ppLimpio(z.archivo||"").slice(0,120), total:Number(z.total)||0 }; }) : [] });
+              descargas:Array.isArray(x.descargas) ? x.descargas.filter(function(z){ return z && typeof z==="object"; }).map(function(z){ return { tipo:z.tipo==="salarios" ? "salarios" : "retenciones", fecha:ppLimpio(z.fecha||"").slice(0,40), archivo:ppLimpio(z.archivo||"").slice(0,120), total:Number(z.total)||0 }; }) : [] });
   });
   ps.sort(function(a,b){ return a.recibido<b.recibido ? 1 : a.recibido>b.recibido ? -1 : (a.id<b.id ? -1 : 1); });
   STATE.mod5.planillas = ps;
@@ -9996,7 +10075,7 @@ function rpEscribirPlanilla(p){
 }
 
 function rpPlanillasHtml(){
-  var m = STATE.mod5, ps = m.planillas || [], gen = rbFilas(), internas = rpInternas();
+  var m = STATE.mod5, ps = m.planillas || [], gen = rbFilas(), internas = rpInternas(), colab = rpColaboradores();
   if(!ps.length) return '<div class="stage"><h3><span class="tag">PLANILLAS</span> Planillas por pagar</h3><div class="empty-skip">No hay planillas. Llegan en PDF por el WhatsApp de la oficina y la tarea programada las deja acá.</div></div>';
   function tabla(items, cols){
     return '<div style="overflow-x:auto"><table class="ret-tabla pp-tabla"><tbody>' + items.map(function(it){
@@ -10006,27 +10085,28 @@ function rpPlanillasHtml(){
   return '<div class="stage"><h3><span class="tag">PLANILLAS</span> Planillas por pagar</h3>' +
     '<p class="desc">Cada planilla se comprueba contra sus propios totales antes de usarla. Van al archivo los préstamos que cuadran con la plantilla general y una línea por empresa que cobra (teléfono, refresquería, Son Import). Lo que no se puede probar queda pendiente con su alerta.</p>' +
     ps.map(function(p){
-      var R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas), abierta = m.planillaAbierta===p.id || ps.length===1;
+      var R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas, colab), abierta = m.planillaAbierta===p.id || ps.length===1;
       var titulo = (R.empresa || rpEmpresaDeEncabezado(p.lectura.empresa) || "Planilla") + (R.anio ? ' · '+(R.q===1?'1ª':'2ª')+' quincena de '+PP_MESES[R.mes]+' '+R.anio : '');
-      var ali = R.pendientes.length + R.salarios.length, total = rpTotal(R), arch = rpArchivo(R), nombre = R.empresa ? rbNombreArchivo(R.empresa, new Date()) : "";
+      var ali = R.pendientes.length, total = rpTotal(R), arch = rpArchivo(R), nombre = R.empresa ? rbNombreArchivo(R.empresa, new Date()) : "";
+      var archS = rpArchivoSalarios(R), totalS = rpTotalSalarios(R), nombreS = R.empresa ? rpNombreArchivoSalarios(R.empresa, new Date()) : "";
       var cab = '<div class="step-head rp-head" data-id="'+rbAtr(p.id)+'" role="button" tabindex="0"><div class="lado"><span class="chev">▼</span><h4>'+esc(titulo)+'</h4></div>' +
         '<span class="count">'+(R.errores.length ? 'no cuadra' : (R.externas.length+R.internas.length)+' líneas · B/ '+fmt(total)+(ali?' · '+ali+' pendientes':''))+(p.descargas.length?' · descargada':'')+'</span></div>';
       if(!abierta) return '<div class="step-block plegado">'+cab+'</div>';
       var cuerpo = '<p class="cg-note">Recibida '+esc(p.recibido)+(p.nombre?' de '+esc(p.nombre):'')+(p.archivo?' · <a href="/_blob/'+p.archivo+'" target="_blank" rel="noopener">ver el PDF</a>':'')+'</p>';
-      p.descargas.forEach(function(z){ cuerpo += '<div class="pp-copia">⚠ Ya se descargó «'+esc(z.archivo)+'» el '+esc(z.fecha)+' por B/ '+fmt(z.total)+'. Lo que salió ahí no se vuelve a incluir'+(R.yaPagadas?' ('+R.yaPagadas+' partidas)':'')+'.</div>'; });
+      p.descargas.forEach(function(z){ cuerpo += '<div class="pp-copia">⚠ Ya se descargó «'+esc(z.archivo)+'» el '+esc(z.fecha)+' por B/ '+fmt(z.total)+'. Lo que salió ahí no se vuelve a incluir'+(z.tipo==="salarios" ? (R.yaSalarios?' ('+R.yaSalarios+' salarios)':'') : (R.yaPagadas?' ('+R.yaPagadas+' partidas)':''))+'.</div>'; });
       if(R.errores.length){
         cuerpo += '<div class="pp-error">La planilla no cuadra con sus propios totales, así que no se usa nada de ella: alguna cifra se leyó mal. Revisá el PDF.<br>'+R.errores.map(esc).join("<br>")+'</div>';
       } else {
         if(R.externas.length || R.internas.length){
           cuerpo += '<h4 style="margin:14px 0 6px">Van al archivo</h4>' + tabla(R.externas, [
-            { f:function(it){ return esc(it.fila.entidad)+'<div class="cg-note">'+esc(it.empleado)+' · cta <span class="pp-cta">'+esc(it.fila.cuenta)+'</span></div>'; } },
+            { f:function(it){ return esc(it.fila.entidad)+'<div class="cg-note">'+esc(it.empleado)+' · cta <span class="pp-cta">'+esc(it.fila.cuenta)+'</span>'+(it.nota?'<br>'+esc(it.nota):'')+'</div>'; } },
             { f:function(it){ return esc(it.desc); } }, { der:1, f:function(it){ return fmt(it.monto); } } ]) +
           tabla(R.internas, [
             { f:function(g){ return esc(g.fila.nombre)+'<div class="cg-note">'+g.desglose.map(function(it){ return esc(it.empleado)+' '+fmt(it.monto); }).join(" · ")+'</div>'; } },
             { f:function(g){ return esc(g.desc); } }, { der:1, f:function(g){ return '<b>'+fmt(g.monto)+'</b>'; } } ]);
         }
-        if(R.pendientes.length || R.salarios.length){
-          cuerpo += '<h4 style="margin:14px 0 6px">⚠ Pendientes · no salen hasta resolverlos</h4>' + tabla(R.pendientes.concat(R.salarios), [
+        if(R.pendientes.length){
+          cuerpo += '<h4 style="margin:14px 0 6px">⚠ Pendientes · no salen hasta resolverlos</h4>' + tabla(R.pendientes, [
             { f:function(it){ return esc(it.empleado)+'<div class="cg-note">'+esc(it.descripcion)+'</div>'; } },
             { f:function(it){ return '<span class="pp-error" style="display:inline-block;margin:0;padding:4px 8px">'+esc(it.motivo)+'</span>'; } },
             { der:1, f:function(it){ return fmt(it.monto); } } ]);
@@ -10038,14 +10118,29 @@ function rpPlanillasHtml(){
         }
         cuerpo += '<div class="pp-acciones"><button class="btn-export rp-bajar" data-id="'+rbAtr(p.id)+'"'+(arch?'':' disabled')+'>Descargar '+esc(nombre)+' · B/ '+fmt(total)+'</button>' +
           (R.internas.length ? '<button class="btn-plegar rp-desglose" data-id="'+rbAtr(p.id)+'">Descargar el desglose</button>' : '') + '</div>';
+        if(R.salarios.length){
+          cuerpo += '<h4 style="margin:18px 0 6px">Salarios · archivo de planilla aparte</h4>' + tabla(R.salarios, [
+            { f:function(s){ return esc(s.empleado)+'<div class="cg-note">cta <span class="pp-cta">'+esc(s.fila.cuenta)+'</span> · '+esc(s.fila.nombre)+'</div>'; } },
+            { f:function(s){ return esc(s.desc); } }, { der:1, f:function(s){ return fmt(s.monto); } } ]);
+        }
+        cuerpo += '<div class="pp-acciones"><button class="btn-export rp-bajar-sal" data-id="'+rbAtr(p.id)+'"'+(archS?'':' disabled')+'>Descargar '+esc(nombreS)+' · '+R.salarios.length+' salarios · B/ '+fmt(totalS)+'</button></div>';
       }
       cuerpo += '<div class="pp-acciones"><button class="btn-plegar rp-quitar" data-id="'+rbAtr(p.id)+'">Quitar esta planilla</button></div>';
       return '<div class="step-block">'+cab+'<div class="step-body" style="padding:0 18px 14px">'+cuerpo+'</div></div>';
     }).join("") + '</div>';
 }
+function rpColaboradoresHtml(){
+  var m = STATE.mod5, cs = rpColaboradores(), imp = m.importeColab;
+  return '<h4 style="margin:22px 0 6px">Colaboradores · cuentas para los salarios <span class="cg-note">· '+cs.length+' cargados</span></h4>' +
+    (cs.length ? '<details class="dz-ayuda"><summary>Ver la lista</summary><div style="overflow-x:auto"><table class="ret-tabla pp-tabla"><tbody>' +
+      cs.map(function(f){ return '<tr><td>'+esc(f.nombre)+'</td><td class="pp-cta">'+esc(f.cuenta)+'</td><td>'+esc(f.correo)+'</td><td class="pp-acc"><button class="btn-plegar rp-col-quitar" data-id="'+rbAtr(f.id)+'" title="Quitar">✕</button></td></tr>'; }).join("") + '</tbody></table></div></details>'
+      : '<div class="empty-skip">Sin cargar: sin estas cuentas, los salarios quedan pendientes.</div>') +
+    '<div class="pp-filtros"><label class="btn-export" style="cursor:pointer">Importar colaboradores (.csv)<input type="file" accept=".csv,.txt,text/csv,text/plain" id="rpColFile" style="display:none"></label></div>' +
+    (imp ? '<div class="pp-copia">Última importación: <b>'+imp.nuevas+'</b> nuevo(s)'+(imp.repetidas?', '+imp.repetidas+' que ya estaban':'')+'.'+(imp.errores.length ? '<br>'+imp.errores.map(function(e){ return 'línea '+e.linea+': '+esc(e.motivo); }).join("<br>") : '')+'</div>' : '');
+}
 function rpInternasHtml(){
   var m = STATE.mod5, fs = rpInternas(), imp = m.importeInternas;
-  return '<h4 style="margin:22px 0 6px">Empresas internas que cobran <span class="cg-note">· teléfono → Shopping Center, refresquería → Shopping Market, Son Import → Son Import</span></h4>' +
+  return rpColaboradoresHtml() + '<h4 style="margin:22px 0 6px">Empresas internas que cobran <span class="cg-note">· teléfono → Shopping Center, refresquería → Shopping Market, Son Import → Son Import</span></h4>' +
     (fs.length ? '<div style="overflow-x:auto"><table class="ret-tabla pp-tabla"><thead><tr><th>RUC</th><th>Empresa</th><th>Cuenta</th><th>Banco</th><th>Tipo</th><th></th></tr></thead><tbody>' +
       fs.map(function(f){ return '<tr><td>'+esc(f.ruc)+'</td><td>'+esc(f.nombre)+'</td><td class="pp-cta">'+esc(f.cuenta)+'</td><td>'+esc(f.ruta)+' · '+esc(RB_RUTAS[f.ruta]||"¿?")+'</td><td>'+esc(f.tipo)+' · '+esc(RB_TIPOS[f.tipo])+'</td>' +
         '<td class="pp-acc"><button class="btn-plegar rp-int-quitar" data-id="'+rbAtr(f.id)+'" title="Quitar">✕</button></td></tr>'; }).join("") + '</tbody></table></div>'
@@ -10062,7 +10157,7 @@ function rpBind(){
   app.querySelectorAll(".rp-bajar").forEach(function(b){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
-      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas), arch = rpArchivo(R); if(!arch) return;
+      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), arch = rpArchivo(R); if(!arch) return;
       var hoy = new Date(), nombre = rbNombreArchivo(R.empresa, hoy), idp = rbIdPeriodo(R.empresa, R.anio, R.mes, R.q), ya = rbGeneradas()[idp], total = rpTotal(R);
       (ya ? confirmar("Ya se descargó un archivo de retenciones de "+R.empresa+" para esta quincena ("+ya.fecha+", B/ "+fmt(ya.total)+"). Si ya se subió al banco, subir otro puede pagar dos veces. ¿Descargar igual?") : Promise.resolve(true))
         .then(function(ok){ return ok ? guardarArchivo(nombre, arch, "text/csv;charset=utf-8") : false; })
@@ -10072,17 +10167,34 @@ function rpBind(){
           var f = hoy.getDate()+" de "+PP_MESES[hoy.getMonth()]+" "+hoy.getFullYear()+" "+("0"+hoy.getHours()).slice(-2)+":"+("0"+hoy.getMinutes()).slice(-2);
           R.externas.forEach(function(it){ p.pagadas.push(it.clave); });
           R.internas.forEach(function(g){ g.desglose.forEach(function(it){ p.pagadas.push(it.clave); }); });
-          p.descargas.push({ fecha:f, archivo:nombre, total:total });
+          p.descargas.push({ tipo:"retenciones", fecha:f, archivo:nombre, total:total });
           rpEscribirPlanilla(p);
           rbAnotarGenerada(idp, { empresa:R.empresa, fecha:f, total:total + (ya ? ya.total : 0), lineas:rpLineasArchivo(R).length + (ya ? ya.lineas : 0), archivo:nombre, ts:hoy.getTime(), ids:ya ? ya.ids : [] });
           rbRedibujar();
         });
     };
   });
+  app.querySelectorAll(".rp-bajar-sal").forEach(function(b){
+    b.onclick = function(){
+      var p = planilla(b.getAttribute("data-id")); if(!p) return;
+      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), arch = rpArchivoSalarios(R); if(!arch) return;
+      var hoy = new Date(), nombre = rpNombreArchivoSalarios(R.empresa, hoy), total = rpTotalSalarios(R);
+      var ya = p.descargas.filter(function(z){ return z.tipo==="salarios"; })[0];
+      (ya ? confirmar("Ya se descargó un archivo de salarios de esta planilla ("+ya.fecha+", B/ "+fmt(ya.total)+"). Este trae solo los que no salieron ahí. ¿Descargarlo?") : Promise.resolve(true))
+        .then(function(ok){ return ok ? guardarArchivo(nombre, arch, "text/csv;charset=utf-8") : false; })
+        .then(function(listo){
+          if(!listo) return;
+          var f = hoy.getDate()+" de "+PP_MESES[hoy.getMonth()]+" "+hoy.getFullYear()+" "+("0"+hoy.getHours()).slice(-2)+":"+("0"+hoy.getMinutes()).slice(-2);
+          R.salarios.forEach(function(s){ p.pagadas.push(s.clave); });
+          p.descargas.push({ tipo:"salarios", fecha:f, archivo:nombre, total:total });
+          rpEscribirPlanilla(p); rbRedibujar();
+        });
+    };
+  });
   app.querySelectorAll(".rp-desglose").forEach(function(b){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
-      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas), nombre = rbNombreArchivo(R.empresa, new Date());
+      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), nombre = rbNombreArchivo(R.empresa, new Date());
       guardarArchivo(nombre.replace(/\.csv$/, " - desglose.txt"), rpDesgloseTexto(R, nombre), "text/plain;charset=utf-8");
     };
   });
@@ -10094,6 +10206,27 @@ function rpBind(){
         m.planillas = m.planillas.filter(function(x){ return x!==p; });
         if(rbCompartida()) rbEscribir("planillas/"+p.id, null);
         rbRedibujar();
+      });
+    };
+  });
+  var colF = document.getElementById("rpColFile");
+  if(colF) colF.addEventListener("change", function(e){
+    var file = e.target.files && e.target.files[0]; if(!file) return;
+    var reader = new FileReader();
+    reader.onload = function(ev){
+      try{ rpImportarColaboradores(decodificarTexto(new Uint8Array(ev.target.result))); }
+      catch(err){ m.importeColab = { nuevas:0, repetidas:0, errores:[{ linea:0, motivo:"no se pudo leer el archivo ("+err.message+")" }] }; }
+      rbRedibujar();
+    };
+    reader.readAsArrayBuffer(file);
+  });
+  app.querySelectorAll(".rp-col-quitar").forEach(function(b){
+    b.onclick = function(){
+      var id = b.getAttribute("data-id"), f = rpColaboradores().filter(function(x){ return x.id===id; })[0]; if(!f) return;
+      confirmar("¿Quitar la cuenta de "+f.nombre+(rbCompartida()?" para todo el equipo":"")+"?").then(function(ok){
+        if(!ok) return;
+        m.colaboradores = rpColaboradores().filter(function(x){ return x!==f; });
+        rpGuardarColaboradores(); rbRedibujar();
       });
     };
   });
