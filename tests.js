@@ -7458,6 +7458,45 @@ test("con varias planillas, cada empresa arranca recogida y se despliega por sep
   STATE.view = "menu"; Object.assign(STATE.mod5, { filas: null, generadas: null, internas: null, colaboradores: null, planillas: [], planillasAbiertas: {} });
 });
 
+/* --- Planillas reales del 30-nov-2026 (Panafruit ×4, Petty, BOUTI, BLVD, Shopping): lo que no se reconocía. --- */
+const rpConDeduccion = (desc, monto) => {
+  const L = rpLecturaEj(), c = L.empleados[1].conceptos[5], dif = monto - 77.66;
+  c.descripcion = desc; c.deduccion = -monto;
+  L.empleados[1].neto = +(193.95 - dif).toFixed(2); L.totales.deduccion = +(-245.54 - dif).toFixed(2); L.totales.neto = +(777.09 - dif).toFixed(2);
+  return L;
+};
+test("un nombre con una letra distinta (PITTY / PITTI) se acepta solo si el monto también coincide", () => {
+  eq(rpCasiIgual("PITTY", "PITTI"), true); eq(rpCasiIgual("STEPHANY", "STEPHANIE"), false, "dos letras");
+  eq(rpCasiIgual("YOMELYS", "YOMELIS"), true); eq(rpCasiIgual("ANA", "ANO"), false, "palabras cortas no");
+  const G = rbParsearArchivo("6000000000001;BANITMO;7300000001;26;58.02;52;BERTHA DOS").filas;
+  let R = rpArmarPlanilla(rpConDeduccion("BANISTMO PRESTAMO BANCARIO", 58.02), G, rpInternasEj(), []);
+  eq(R.externas.length, 1); eq(/figura como «BERTHA DOS»/.test(R.externas[0].nota), true);
+  R = rpArmarPlanilla(rpConDeduccion("BANISTMO PRESTAMO BANCARIO", 60), G, rpInternasEj(), []);
+  eq(R.externas.length, 0, "con otro monto, un nombre parecido no alcanza");
+});
+test("«CAJA DE AHORRO» en singular es la Caja de Ahorros de la plantilla; «HIPOTECA» es un acreedor", () => {
+  const G = rbParsearArchivo("8NT1;CAJA DE AHORROS;4400000001;770;155.32;52;BERTA DOS").filas;
+  const R = rpArmarPlanilla(rpConDeduccion("CAJA DE AHORRO HIPOTECA", 77.66), G, rpInternasEj(), []);
+  eq(R.externas.length, 1); eq(R.externas[0].fila.entidad, "CAJA DE AHORROS");
+  eq(rpClasificar("CAJA DE AHORRO HIPOTECA", []).clase, "externa", "sin plantilla, igual es un acreedor y queda pendiente");
+});
+test("«FINANCIERA EL SOL» es la «CORPORACION EL SOL» de la plantilla", () => {
+  const G = rbParsearArchivo("15900000000001;CORPORACION EL SOL;301000000001;71;77.66;22;BERTA DOS").filas;
+  const R = rpArmarPlanilla(rpConDeduccion("FINANCIERA EL SOL PRESTAMO BANCARIO", 77.66), G, rpInternasEj(), []);
+  eq(R.externas.length, 1);
+});
+// Panafruit (30-nov-2026): el mismo PDF llegó dos veces y se transcribió con nombres apenas distintos
+// («Guillermo» / «Guillermo Montezuma»); los totales eran idénticos. Sin el control, se pagaba dos veces.
+test("la misma planilla mandada dos veces: la segunda queda bloqueada", () => {
+  const a = { id: "wa-1", recibido: "2026-11-30 16:52", lectura: rpLecturaEj() }, b = { id: "wa-2", recibido: "2026-11-30 16:56", lectura: rpLecturaEj() };
+  b.lectura.empleados[0].nombre = "Ana Uno Tasa";
+  eq(rpRepetidaDe(a, [a, b]), null); eq(rpRepetidaDe(b, [a, b]).id, "wa-1");
+  const c = { id: "wa-3", recibido: "2026-11-30 16:57", lectura: rpConDeduccion("BANCO NACIONAL DE PANAMA PRESTAMO", 70) };
+  eq(rpRepetidaDe(c, [a, b, c]), null, "otra planilla de la misma empresa, con otros totales, no es repetida");
+  eq(rpSufijo(a, [a, b, c]) + "|" + rpSufijo(c, [a, b, c]), " - 1| - 2", "dos planillas distintas de SOLDEMI: archivos numerados");
+  eq(rpConSufijo("RETENCION DE SOLDEMI NOV 30.csv", " - 2"), "RETENCION DE SOLDEMI NOV 30 - 2.csv");
+});
+
 /* --- resumen --- */
 asincronas.then(() => {
   console.log("\n" + "=".repeat(52));

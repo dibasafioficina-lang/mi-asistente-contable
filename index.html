@@ -615,7 +615,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.11.23";
+var APP_VERSION = "2026.11.24";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -9743,11 +9743,38 @@ var RP_COBRADORES = [
   { clave:"SON IMPORT",   re:/\bSON IMPORT\b/,   cobrador:"SON IMPORT" }
 ];
 var RP_ISR = /\bI\s*\.?\s*S\s*\.?\s*R\b|IMPUESTO SOBRE LA RENTA/;
-var RP_ACREEDOR = /\b(BANCO|BANK|CAJA DE AHORROS|FINANCIERA|COOPERATIVA|CREDITO|HIPOTECARI[OA])\b/;
-var RP_VACIAS = { DE:1, DEL:1, LA:1, EL:1, LOS:1, LAS:1, Y:1, S:1, A:1, SA:1, INC:1, CORP:1, BANCO:1, BANK:1, PANAMA:1 };
+var RP_ACREEDOR = /\b(BANCO|BANK|CAJA DE AHORROS?|FINANCIERA|COOPERATIVA|CREDITO|HIPOTECA|HIPOTECARI[OA])\b/;
+// Palabras que no distinguen a un acreedor. CORPORACION y FINANCIERA también: la plantilla dice «CORPORACION
+// EL SOL» y la planilla de BOUTI «FINANCIERA EL SOL» (30-nov-2026); lo que los identifica es «SOL».
+var RP_VACIAS = { DE:1, DEL:1, LA:1, EL:1, LOS:1, LAS:1, Y:1, S:1, A:1, SA:1, INC:1, CORP:1, BANCO:1, BANK:1, PANAMA:1, CORPORACION:1, FINANCIERA:1 };
 
+// «CAJA DE AHORRO» (planillas de BOUTI, Petty y BLVD) es la «CAJA DE AHORROS» de la plantilla general.
 function rpPalabras(t){
-  return rbTexto(t).replace(/BANITMO/g,"BANISTMO").replace(/[^A-Z0-9 ]+/g," ").split(/\s+/).filter(Boolean);
+  return rbTexto(t).replace(/BANITMO/g,"BANISTMO").replace(/[^A-Z0-9 ]+/g," ").replace(/\bAHORROS\b/g,"AHORRO").split(/\s+/).filter(Boolean);
+}
+// ¿Dos palabras son la misma escrita con una letra de diferencia? (PITTY / PITTI, YOMELYS / YOMELIS,
+// STEPHANY / STEPHANIE). Solo palabras de 4 letras o más.
+function rpCasiIgual(a, b){
+  if(a===b) return true;
+  if(a.length<4 || b.length<4 || Math.abs(a.length-b.length)>1) return false;
+  var i = 0, j = 0, dif = 0;
+  while(i<a.length && j<b.length){
+    if(a[i]===b[j]){ i++; j++; continue; }
+    if(++dif>1) return false;
+    if(a.length>b.length) i++; else if(b.length>a.length) j++; else { i++; j++; }
+  }
+  return dif + (a.length-i) + (b.length-j) <= 1;
+}
+// La retención de una persona con el nombre escrito apenas distinto en la plantilla. Lo que la hace segura
+// es que el MONTO también coincida (o la mitad, en Caja de Ahorros) y que haya una sola así.
+function rpPersonaParecida(candidatas, nombre, monto){
+  var e = rpPalabras(nombre);
+  return candidatas.filter(function(f){
+    var p = rpPalabras(f.persona);
+    if(p.length<2 || e.length<2 || !rpMontoCuadra(f, monto)) return false;
+    var corto = p.length<=e.length ? p : e, largo = corto===p ? e : p;
+    return corto.every(function(w){ return largo.some(function(x){ return rpCasiIgual(w, x); }); });
+  });
 }
 function rpSignificativas(t){ return rpPalabras(t).filter(function(w){ return !RP_VACIAS[w] && !/^\d+$/.test(w); }); }
 // La empresa que paga, desde el encabezado: «SOLDEMI, S.A. (539)» → «SOLDEMI».
@@ -9890,7 +9917,11 @@ function rpArmarPlanilla(L, filasGenerales, internas, pagadas, colaboradores){
       // externa: un banco o financiera, a favor de sí mismo
       if(k.ambigua){ item.motivo = "La descripción nombra más de un acreedor de la plantilla general"; R.pendientes.push(item); return; }
       if(!k.candidatas.length){ item.motivo = "Este préstamo no está en la plantilla general de retenciones: agregalo con su cuenta"; R.pendientes.push(item); return; }
-      var ps = rpPersonaEn(k.candidatas, nombre).filter(function(x){ return !usadas[x.id]; });
+      var ps = rpPersonaEn(k.candidatas, nombre).filter(function(x){ return !usadas[x.id]; }), parecida = false;
+      if(!ps.length){
+        ps = rpPersonaParecida(k.candidatas, nombre, monto).filter(function(x){ return !usadas[x.id]; });
+        if(ps.length!==1) ps = []; else parecida = true;
+      }
       if(!ps.length){ item.motivo = "Ninguna retención de "+k.candidatas[0].entidad+" en la plantilla general es de "+nombre; R.pendientes.push(item); return; }
       if(ps.length>1){ var exactas = ps.filter(function(x){ return rpMontoCuadra(x, monto); }); if(exactas.length===1) ps = exactas; }
       if(ps.length>1){ item.motivo = "Hay "+ps.length+" retenciones de "+nombre+" en "+k.candidatas[0].entidad+" y no se sabe cuál es"; R.pendientes.push(item); return; }
@@ -9898,6 +9929,7 @@ function rpArmarPlanilla(L, filasGenerales, internas, pagadas, colaboradores){
       // El monto lo manda SIEMPRE la planilla (Diba, 30-nov-2026): el de la plantilla general es solo
       // referencia y sirve para elegir entre dos retenciones de la misma persona. Si difiere, se avisa.
       if(!rpMontoCuadra(fila, monto)) item.nota = "La plantilla general dice "+(fila.monto ? fmt(parseFloat(fila.monto)) : "sin monto")+": se paga lo que retiene la planilla";
+      if(parecida) item.nota = "En la plantilla general figura como «"+fila.persona+"»: mismo acreedor y mismo monto";
       usadas[fila.id] = 1;
       item.fila = fila; item.desc = rbDescripcion(fila, R.q, R.mes);
       R.externas.push(item);
@@ -10074,6 +10106,26 @@ function rpEscribirPlanilla(p){
   return rbCompartida() ? rbEscribir("planillas/"+p.id, d) : Promise.resolve();
 }
 
+/* La misma planilla mandada dos veces (Panafruit, 30-nov-2026: dos PDF con los mismos totales, transcritos con
+   nombres apenas distintos) se pagaría dos veces. La huella es empresa + fecha + los cuatro totales del pie;
+   la que llegó después queda bloqueada. */
+function rpHuella(p){
+  var L = p.lectura || {}, T = L.totales || {};
+  return [rpEmpresaDeEncabezado(L.empresa), L.fecha].concat(["ingreso","deduccion","retencion","neto"].map(function(k){ return rpCentavos(T[k]); })).join("|");
+}
+function rpAntes(a, b){ return a.recibido<b.recibido || (a.recibido===b.recibido && a.id<b.id); }
+function rpRepetidaDe(p, ps){
+  var h = rpHuella(p);
+  return (ps||[]).filter(function(q){ return q!==p && rpHuella(q)===h && rpAntes(q, p); })[0] || null;
+}
+// Varias planillas distintas de la misma empresa y quincena (Panafruit manda tres): «… NOV 30 - 2.csv».
+function rpSufijo(p, ps){
+  var L = p.lectura || {}, clave = rpEmpresaDeEncabezado(L.empresa)+"|"+L.fecha;
+  var mismas = (ps||[]).filter(function(q){ return !rpRepetidaDe(q, ps) && rpEmpresaDeEncabezado(q.lectura && q.lectura.empresa)+"|"+(q.lectura && q.lectura.fecha)===clave; })
+    .sort(function(a, b){ return rpAntes(a, b) ? -1 : 1; });
+  return mismas.length>1 ? " - "+(mismas.indexOf(p)+1) : "";
+}
+function rpConSufijo(nombre, suf){ return suf ? nombre.replace(/\.csv$/, suf+".csv") : nombre; }
 function rpPlanillasHtml(){
   var m = STATE.mod5, ps = m.planillas || [], gen = rbFilas(), internas = rpInternas(), colab = rpColaboradores();
   if(!ps.length) return '<div class="stage"><h3><span class="tag">PLANILLAS</span> Planillas por pagar</h3><div class="empty-skip">No hay planillas. Llegan en PDF por el WhatsApp de la oficina y la tarea programada las deja acá.</div></div>';
@@ -10093,9 +10145,11 @@ function rpPlanillasHtml(){
     (ps.length>1 ? '<div class="pp-acciones"><button class="btn-plegar" id="rpAbrirTodas">Desplegar todas</button><button class="btn-plegar" id="rpCerrarTodas">Recoger todas</button></div>' : '') +
     orden.map(function(o){
       var p = o.p, R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas, colab), abierta = ps.length===1 || !!abiertas[p.id];
-      var titulo = (R.empresa || rpEmpresaDeEncabezado(p.lectura.empresa) || "Planilla") + (R.anio ? ' · '+(R.q===1?'1ª':'2ª')+' quincena de '+PP_MESES[R.mes]+' '+R.anio : '');
-      var ali = R.pendientes.length, total = rpTotal(R), arch = rpArchivo(R), nombre = R.empresa ? rbNombreArchivo(R.empresa, new Date()) : "";
-      var archS = rpArchivoSalarios(R), totalS = rpTotalSalarios(R), nombreS = R.empresa ? rpNombreArchivoSalarios(R.empresa, new Date()) : "";
+      var titulo = (R.empresa || rpEmpresaDeEncabezado(p.lectura.empresa) || "Planilla") + (R.anio ? ' · '+(R.q===1?'1ª':'2ª')+' quincena de '+PP_MESES[R.mes]+' '+R.anio : '') +
+        (rpSufijo(p, ps) ? ' · planilla'+rpSufijo(p, ps).replace(" -","") : '') + (rpRepetidaDe(p, ps) ? ' · REPETIDA' : '');
+      var rep = rpRepetidaDe(p, ps), suf = rpSufijo(p, ps);
+      var ali = R.pendientes.length, total = rpTotal(R), arch = rep ? null : rpArchivo(R), nombre = R.empresa ? rpConSufijo(rbNombreArchivo(R.empresa, new Date()), suf) : "";
+      var archS = rep ? null : rpArchivoSalarios(R), totalS = rpTotalSalarios(R), nombreS = R.empresa ? rpConSufijo(rpNombreArchivoSalarios(R.empresa, new Date()), suf) : "";
       var cab = '<div class="step-head rp-head" data-id="'+rbAtr(p.id)+'" role="button" tabindex="0"><div class="lado"><span class="chev">▼</span><h4>'+esc(titulo)+'</h4></div>' +
         '<span class="count">'+(R.errores.length ? 'no cuadra'
           : 'retenciones '+(R.externas.length+R.internas.length)+' · B/ '+fmt(total)+' — salarios '+R.salarios.length+' · B/ '+fmt(rpTotalSalarios(R))+(ali?' — ⚠ '+ali+' pendientes':''))+
@@ -10103,6 +10157,7 @@ function rpPlanillasHtml(){
       if(!abierta) return '<div class="step-block plegado">'+cab+'</div>';
       var cuerpo = '<p class="cg-note">Recibida '+esc(p.recibido)+(p.nombre?' de '+esc(p.nombre):'')+(p.archivo?' · <a href="/_blob/'+p.archivo+'" target="_blank" rel="noopener">ver el PDF</a>':'')+'</p>';
       p.descargas.forEach(function(z){ cuerpo += '<div class="pp-copia">⚠ Ya se descargó «'+esc(z.archivo)+'» el '+esc(z.fecha)+' por B/ '+fmt(z.total)+'. Lo que salió ahí no se vuelve a incluir'+(z.tipo==="salarios" ? (R.yaSalarios?' ('+R.yaSalarios+' salarios)':'') : (R.yaPagadas?' ('+R.yaPagadas+' partidas)':''))+'.</div>'; });
+      if(rep) cuerpo += '<div class="pp-error">⚠ Esta planilla es la MISMA que la recibida el '+esc(rep.recibido)+' (misma empresa, fecha y totales). No se descarga nada de esta para no pagar dos veces: quitala.</div>';
       if(R.errores.length){
         cuerpo += '<div class="pp-error">La planilla no cuadra con sus propios totales, así que no se usa nada de ella: alguna cifra se leyó mal. Revisá el PDF.<br>'+R.errores.map(esc).join("<br>")+'</div>';
       } else {
@@ -10171,8 +10226,11 @@ function rpBind(){
   app.querySelectorAll(".rp-bajar").forEach(function(b){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
+      if(rpRepetidaDe(p, m.planillas)) return;
       var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), arch = rpArchivo(R); if(!arch) return;
-      var hoy = new Date(), nombre = rbNombreArchivo(R.empresa, hoy), idp = rbIdPeriodo(R.empresa, R.anio, R.mes, R.q), ya = rbGeneradas()[idp], total = rpTotal(R);
+      var hoy = new Date(), nombre = rpConSufijo(rbNombreArchivo(R.empresa, hoy), rpSufijo(p, m.planillas)), idp = rbIdPeriodo(R.empresa, R.anio, R.mes, R.q), ya = rbGeneradas()[idp], total = rpTotal(R);
+      // Otra planilla de la misma empresa y quincena baja su propio archivo: solo se avisa si es este mismo.
+      if(ya && ya.archivo!==nombre) ya = null;
       (ya ? confirmar("Ya se descargó un archivo de retenciones de "+R.empresa+" para esta quincena ("+ya.fecha+", B/ "+fmt(ya.total)+"). Si ya se subió al banco, subir otro puede pagar dos veces. ¿Descargar igual?") : Promise.resolve(true))
         .then(function(ok){ return ok ? guardarArchivo(nombre, arch, "text/csv;charset=utf-8") : false; })
         .then(function(listo){
@@ -10191,8 +10249,9 @@ function rpBind(){
   app.querySelectorAll(".rp-bajar-sal").forEach(function(b){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
+      if(rpRepetidaDe(p, m.planillas)) return;
       var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), arch = rpArchivoSalarios(R); if(!arch) return;
-      var hoy = new Date(), nombre = rpNombreArchivoSalarios(R.empresa, hoy), total = rpTotalSalarios(R);
+      var hoy = new Date(), nombre = rpConSufijo(rpNombreArchivoSalarios(R.empresa, hoy), rpSufijo(p, m.planillas)), total = rpTotalSalarios(R);
       var ya = p.descargas.filter(function(z){ return z.tipo==="salarios"; })[0];
       (ya ? confirmar("Ya se descargó un archivo de salarios de esta planilla ("+ya.fecha+", B/ "+fmt(ya.total)+"). Este trae solo los que no salieron ahí. ¿Descargarlo?") : Promise.resolve(true))
         .then(function(ok){ return ok ? guardarArchivo(nombre, arch, "text/csv;charset=utf-8") : false; })
@@ -10208,7 +10267,7 @@ function rpBind(){
   app.querySelectorAll(".rp-desglose").forEach(function(b){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
-      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), nombre = rbNombreArchivo(R.empresa, new Date());
+      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), nombre = rpConSufijo(rbNombreArchivo(R.empresa, new Date()), rpSufijo(p, m.planillas));
       guardarArchivo(nombre.replace(/\.csv$/, " - desglose.txt"), rpDesgloseTexto(R, nombre), "text/plain;charset=utf-8");
     };
   });
