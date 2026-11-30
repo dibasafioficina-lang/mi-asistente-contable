@@ -580,7 +580,7 @@ var STATE = {
   mod4:{ filas:null, plantilla:undefined, importe:null, editando:null, sinGuardar:false, empresa:"", q:"", plegados:{}, madreAbierta:false,
          alta:{ abierta:false, empresa:"", cuenta:"", nombre:"", banco:"", error:"" }, pagos:null, descargas:{}, errorForm:"", fotos:[], bandeja:[], minis:{}, leyendo:false,
          form:{ empresa:"", benef:"", factura:"", monto:"", todas:false } },
-  mod5:{ filas:null, generadas:null, internas:null, colaboradores:null, importeColab:null, planillas:[], planillaAbierta:"", importeInternas:null, madreAbierta:false, sinGuardar:false, importe:null, filtro:"", errorGen:"",
+  mod5:{ filas:null, generadas:null, internas:null, colaboradores:null, importeColab:null, planillas:[], planillasAbiertas:{}, importeInternas:null, madreAbierta:false, sinGuardar:false, importe:null, filtro:"", errorGen:"",
          alta:{ ruc:"", entidad:"", cuenta:"", ruta:"", persona:"", monto:"", tipo:"52", error:"" },
          gen:{ empresa:"", q:(new Date().getDate()<=15?1:2), mes:new Date().getMonth(), anio:new Date().getFullYear(), ajustes:{} } },
   parsed:{},
@@ -615,7 +615,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.11.22";
+var APP_VERSION = "2026.11.23";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10082,15 +10082,24 @@ function rpPlanillasHtml(){
       return '<tr>' + cols.map(function(c){ return '<td'+(c.der?' style="text-align:right"':'')+'>'+c.f(it)+'</td>'; }).join("") + '</tr>';
     }).join("") + '</tbody></table></div>';
   }
+  // Una tarjeta por planilla —o sea por empresa y quincena—, ordenadas por empresa. Cada una se despliega y
+  // se recoge por su cuenta (pedido de Diba, 30-nov-2026: con varias empresas, revisar de a una). Arrancan
+  // recogidas; con una sola planilla, desplegada.
+  var abiertas = m.planillasAbiertas = m.planillasAbiertas || {};
+  var orden = ps.map(function(p){ return { p:p, emp:rpEmpresaDeEncabezado(p.lectura && p.lectura.empresa) }; })
+    .sort(function(a, b){ return a.emp<b.emp ? -1 : a.emp>b.emp ? 1 : (a.p.recibido<b.p.recibido ? 1 : -1); });
   return '<div class="stage"><h3><span class="tag">PLANILLAS</span> Planillas por pagar</h3>' +
-    '<p class="desc">Cada planilla se comprueba contra sus propios totales antes de usarla. Van al archivo los préstamos que cuadran con la plantilla general y una línea por empresa que cobra (teléfono, refresquería, Son Import). Lo que no se puede probar queda pendiente con su alerta.</p>' +
-    ps.map(function(p){
-      var R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas, colab), abierta = m.planillaAbierta===p.id || ps.length===1;
+    '<p class="desc">Cada planilla se comprueba contra sus propios totales antes de usarla. Van al archivo los préstamos que cuadran con la plantilla general y una línea por empresa que cobra (teléfono, refresquería, Son Import); los salarios, en su archivo aparte. Lo que no se puede probar queda pendiente con su alerta.</p>' +
+    (ps.length>1 ? '<div class="pp-acciones"><button class="btn-plegar" id="rpAbrirTodas">Desplegar todas</button><button class="btn-plegar" id="rpCerrarTodas">Recoger todas</button></div>' : '') +
+    orden.map(function(o){
+      var p = o.p, R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas, colab), abierta = ps.length===1 || !!abiertas[p.id];
       var titulo = (R.empresa || rpEmpresaDeEncabezado(p.lectura.empresa) || "Planilla") + (R.anio ? ' · '+(R.q===1?'1ª':'2ª')+' quincena de '+PP_MESES[R.mes]+' '+R.anio : '');
       var ali = R.pendientes.length, total = rpTotal(R), arch = rpArchivo(R), nombre = R.empresa ? rbNombreArchivo(R.empresa, new Date()) : "";
       var archS = rpArchivoSalarios(R), totalS = rpTotalSalarios(R), nombreS = R.empresa ? rpNombreArchivoSalarios(R.empresa, new Date()) : "";
       var cab = '<div class="step-head rp-head" data-id="'+rbAtr(p.id)+'" role="button" tabindex="0"><div class="lado"><span class="chev">▼</span><h4>'+esc(titulo)+'</h4></div>' +
-        '<span class="count">'+(R.errores.length ? 'no cuadra' : (R.externas.length+R.internas.length)+' líneas · B/ '+fmt(total)+(ali?' · '+ali+' pendientes':''))+(p.descargas.length?' · descargada':'')+'</span></div>';
+        '<span class="count">'+(R.errores.length ? 'no cuadra'
+          : 'retenciones '+(R.externas.length+R.internas.length)+' · B/ '+fmt(total)+' — salarios '+R.salarios.length+' · B/ '+fmt(rpTotalSalarios(R))+(ali?' — ⚠ '+ali+' pendientes':''))+
+          (p.descargas.length?' — '+p.descargas.map(function(z){ return z.tipo==="salarios" ? "salarios bajados" : "retenciones bajadas"; }).join(", "):'')+'</span></div>';
       if(!abierta) return '<div class="step-block plegado">'+cab+'</div>';
       var cuerpo = '<p class="cg-note">Recibida '+esc(p.recibido)+(p.nombre?' de '+esc(p.nombre):'')+(p.archivo?' · <a href="/_blob/'+p.archivo+'" target="_blank" rel="noopener">ver el PDF</a>':'')+'</p>';
       p.descargas.forEach(function(z){ cuerpo += '<div class="pp-copia">⚠ Ya se descargó «'+esc(z.archivo)+'» el '+esc(z.fecha)+' por B/ '+fmt(z.total)+'. Lo que salió ahí no se vuelve a incluir'+(z.tipo==="salarios" ? (R.yaSalarios?' ('+R.yaSalarios+' salarios)':'') : (R.yaPagadas?' ('+R.yaPagadas+' partidas)':''))+'.</div>'; });
@@ -10152,8 +10161,13 @@ function rpBind(){
   var m = STATE.mod5;
   function planilla(id){ return (m.planillas||[]).filter(function(p){ return p.id===id; })[0]; }
   app.querySelectorAll(".rp-head").forEach(function(h){
-    h.addEventListener("click", function(){ var id = h.getAttribute("data-id"); m.planillaAbierta = m.planillaAbierta===id ? "" : id; rbRedibujar(); });
+    var alternar = function(){ var id = h.getAttribute("data-id"), ab = m.planillasAbiertas = m.planillasAbiertas || {}; ab[id] = !ab[id]; rbRedibujar(); };
+    h.addEventListener("click", alternar);
+    h.addEventListener("keydown", function(e){ if(e.key==="Enter" || e.key===" "){ e.preventDefault(); alternar(); } });
   });
+  var abT = document.getElementById("rpAbrirTodas"), ceT = document.getElementById("rpCerrarTodas");
+  if(abT) abT.onclick = function(){ m.planillasAbiertas = {}; (m.planillas||[]).forEach(function(p){ m.planillasAbiertas[p.id] = true; }); rbRedibujar(); };
+  if(ceT) ceT.onclick = function(){ m.planillasAbiertas = {}; rbRedibujar(); };
   app.querySelectorAll(".rp-bajar").forEach(function(b){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;

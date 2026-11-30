@@ -7441,6 +7441,23 @@ testAsync("la planilla llega de la base, se muestra, y al descargar se anota lo 
   delete global.claude; rbBaseReiniciar(); STATE.view = "menu"; Object.assign(STATE.mod5, { filas: null, generadas: null, internas: null, planillas: [] });
 });
 
+// Pedido de Diba (30-nov-2026): con planillas de varias empresas, cada una se despliega y se recoge por su
+// cuenta, para revisarlas de a una.
+test("con varias planillas, cada empresa arranca recogida y se despliega por separado", () => {
+  rbBaseReiniciar(); RB_BASE.iniciada = true;
+  const L2 = rpLecturaEj(); L2.empresa = "PANAFRUIT, S.A. (512)";
+  Object.assign(STATE.mod5, { filas: [], generadas: {}, internas: [], colaboradores: [], planillasAbiertas: {},
+    planillas: [{ id: "a", crudo: {}, lectura: rpLecturaEj(), recibido: "1", pagadas: [], descargas: [] },
+                { id: "b", crudo: {}, lectura: L2, recibido: "2", pagadas: [], descargas: [] }] });
+  STATE.view = "modulo5"; renderModulo5();
+  eq((app.innerHTML.match(/step-block plegado"><div class="step-head rp-head/g) || []).length, 2, "las dos recogidas");
+  eq(app.innerHTML.indexOf("PANAFRUIT") < app.innerHTML.indexOf("SOLDEMI"), true, "ordenadas por empresa");
+  STATE.mod5.planillasAbiertas = { a: true }; renderModulo5();
+  eq((app.innerHTML.match(/step-block plegado"><div class="step-head rp-head/g) || []).length, 1, "solo SOLDEMI desplegada");
+  eq(/Descargar RETENCION DE SOLDEMI/.test(app.innerHTML), true);
+  STATE.view = "menu"; Object.assign(STATE.mod5, { filas: null, generadas: null, internas: null, colaboradores: null, planillas: [], planillasAbiertas: {} });
+});
+
 /* --- resumen --- */
 asincronas.then(() => {
   console.log("\n" + "=".repeat(52));
