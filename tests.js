@@ -7497,6 +7497,27 @@ test("la misma planilla mandada dos veces: la segunda queda bloqueada", () => {
   eq(rpConSufijo("RETENCION DE SOLDEMI NOV 30.csv", " - 2"), "RETENCION DE SOLDEMI NOV 30 - 2.csv");
 });
 
+// Diba (30-nov-2026): «para los salarios que no tienen número de cuenta habilitado, un botón que diga pago por
+// cheque para que no se bloquee la generación de la plantilla».
+test("pago por cheque: el salario sin cuenta sale de pendientes, no va al archivo y vale para las próximas", () => {
+  const cs = rpColabEj().filter(f => f.nombre !== "CARLA TRES");
+  let R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), [], cs, []);
+  eq(R.pendientes.some(it => it.empleado === "Carla Tres" && it.descripcion === "Salario neto"), true);
+  R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), [], cs, [rpClaveNombre("CARLA TRES")]);
+  eq(R.pendientes.some(it => it.descripcion === "Salario neto"), false);
+  eq(R.cheques.map(s => s.empleado + ":" + s.monto).join(), "Carla Tres:260.35");
+  eq(/CARLA TRES/.test(rpArchivoSalarios(R)), false, "no va al archivo del banco");
+  R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), [], rpColabEj(), [rpClaveNombre("Carla Tres")]);
+  eq(R.cheques.length, 0, "si después tiene cuenta, gana la cuenta");
+});
+test("marcar y desmarcar cheque queda guardado (navegador)", () => {
+  rbBaseReiniciar(); RB_BASE.iniciada = true; STATE.mod5.cheques = null; guardarPref(RP_CHEQUES_KEY, []);
+  rpMarcarCheque("José Peña", true); STATE.mod5.cheques = null;
+  eq(rpCheques().join(), "JOSE PENA");
+  rpMarcarCheque("JOSE PEÑA", false); STATE.mod5.cheques = null;
+  eq(rpCheques().length, 0);
+});
+
 /* --- resumen --- */
 asincronas.then(() => {
   console.log("\n" + "=".repeat(52));

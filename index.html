@@ -580,7 +580,7 @@ var STATE = {
   mod4:{ filas:null, plantilla:undefined, importe:null, editando:null, sinGuardar:false, empresa:"", q:"", plegados:{}, madreAbierta:false,
          alta:{ abierta:false, empresa:"", cuenta:"", nombre:"", banco:"", error:"" }, pagos:null, descargas:{}, errorForm:"", fotos:[], bandeja:[], minis:{}, leyendo:false,
          form:{ empresa:"", benef:"", factura:"", monto:"", todas:false } },
-  mod5:{ filas:null, generadas:null, internas:null, colaboradores:null, importeColab:null, planillas:[], planillasAbiertas:{}, importeInternas:null, madreAbierta:false, sinGuardar:false, importe:null, filtro:"", errorGen:"",
+  mod5:{ filas:null, generadas:null, internas:null, colaboradores:null, cheques:null, importeColab:null, planillas:[], planillasAbiertas:{}, importeInternas:null, madreAbierta:false, sinGuardar:false, importe:null, filtro:"", errorGen:"",
          alta:{ ruc:"", entidad:"", cuenta:"", ruta:"", persona:"", monto:"", tipo:"52", error:"" },
          gen:{ empresa:"", q:(new Date().getDate()<=15?1:2), mes:new Date().getMonth(), anio:new Date().getFullYear(), ajustes:{} } },
   parsed:{},
@@ -615,7 +615,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.11.24";
+var APP_VERSION = "2026.11.25";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -9705,8 +9705,8 @@ function rbIniciarBase(){
   B.iniciada = true;
   var c = typeof window!=="undefined" ? window.claude : null;
   if(!c || typeof c.use!=="function"){ B.estado = "local"; return; }
-  B.estado = "conectando"; m.filas = []; m.generadas = {}; m.internas = []; m.colaboradores = []; m.planillas = [];
-  function aLocal(){ B.estado = "local"; m.filas = null; m.generadas = null; m.internas = null; m.colaboradores = null; m.planillas = []; rbAlCambiarBase(); }
+  B.estado = "conectando"; m.filas = []; m.generadas = {}; m.internas = []; m.colaboradores = []; m.cheques = []; m.planillas = [];
+  function aLocal(){ B.estado = "local"; m.filas = null; m.generadas = null; m.internas = null; m.colaboradores = null; m.cheques = null; m.planillas = []; rbAlCambiarBase(); }
   c.use("db").then(function(db){
     if(!db){ aLocal(); return; }
     B.db = db; B.estado = "compartida";
@@ -9888,8 +9888,10 @@ function rpMontoCuadra(fila, monto){
   if(p===m) return true;
   return rpSignificativas(fila.entidad).join(" ")==="CAJA AHORROS" && p===2*m;
 }
-function rpArmarPlanilla(L, filasGenerales, internas, pagadas, colaboradores){
-  var R = { errores:rpValidarPlanilla(L), empresa:"", q:0, mes:0, anio:0, externas:[], internas:[], pendientes:[], noSePagan:[], salarios:[], yaPagadas:0, yaSalarios:0 };
+// `cheques`: los empleados que cobran el salario por cheque (nombres en forma de rpClaveNombre).
+function rpArmarPlanilla(L, filasGenerales, internas, pagadas, colaboradores, cheques){
+  var R = { errores:rpValidarPlanilla(L), empresa:"", q:0, mes:0, anio:0, externas:[], internas:[], pendientes:[], noSePagan:[], salarios:[], cheques:[], yaPagadas:0, yaSalarios:0 };
+  var porCheque = {}; (cheques||[]).forEach(function(n){ porCheque[n] = 1; });
   if(R.errores.length) return R;
   R.empresa = rpEmpresaDeEncabezado(L.empresa);
   var f = L.fecha.split("-"); R.anio = +f[0]; R.mes = +f[1]-1; R.q = (+f[2])<=15 ? 1 : 2;
@@ -9943,6 +9945,8 @@ function rpArmarPlanilla(L, filasGenerales, internas, pagadas, colaboradores){
       if(ya[s.clave]){ R.yaSalarios++; return; }
       var cs = rpColaboradorDe(nombre, colaboradores||[]);
       if(cs.length===1){ s.fila = cs[0]; s.desc = rpDescQuincena(R.q, R.mes); R.salarios.push(s); }
+      // Sin cuenta, pero marcado «pago por cheque» (Diba, 30-nov-2026): no va al archivo y no queda pendiente.
+      else if(porCheque[rpClaveNombre(nombre)]){ s.motivo = "Pago por cheque"; R.cheques.push(s); }
       else {
         s.motivo = !(colaboradores||[]).length ? "Falta la cuenta: la plantilla de colaboradores no está cargada"
           : cs.length ? "Hay "+cs.length+" colaboradores que coinciden con este nombre y no se sabe cuál es"
@@ -10006,6 +10010,27 @@ function rpColaboradorDe(nombre, colaboradores){
   if(iguales.length) return iguales;
   return rpPersonaEn(colaboradores.map(function(f){ return Object.assign({}, f, { persona:f.nombre }); }), nombre)
     .map(function(x){ return colaboradores.filter(function(f){ return f.id===x.id; })[0]; });
+}
+/* Pago por cheque (Diba, 30-nov-2026): un empleado sin cuenta en Banistmo cobra con cheque. Se marca una vez
+   y vale para las próximas planillas, en internas/CHEQUES { nombres:[…] }. Si después aparece en la plantilla
+   de colaboradores, gana la cuenta. */
+var RP_CHEQUES_KEY = "chequesMod5";
+function rpClaveNombre(n){ return rpPalabras(n).join(" "); }
+function rpCheques(){
+  var m = STATE.mod5;
+  if(m.cheques===null || m.cheques===undefined){ var g = leerPrefs()[RP_CHEQUES_KEY]; m.cheques = Array.isArray(g) ? g.filter(function(x){ return typeof x==="string"; }) : []; }
+  return m.cheques;
+}
+function rpGuardarCheques(){
+  var ns = rpCheques().filter(function(x, i, a){ return x && a.indexOf(x)===i; }).slice(0, 2000);
+  STATE.mod5.cheques = ns;
+  if(rbCompartida()){ if(RB_BASE.listo.internas) rbEscribir("internas/CHEQUES", { nombres:ns }); return; }
+  guardarPref(RP_CHEQUES_KEY, ns);
+}
+function rpMarcarCheque(nombre, si){
+  var k = rpClaveNombre(nombre), ns = rpCheques().filter(function(x){ return x!==k; });
+  if(si) ns.push(k);
+  STATE.mod5.cheques = ns; rpGuardarCheques();
 }
 function rpDescQuincena(q, mes){ return (q===1 ? "1RA" : "2DA")+" QUINCENA DE "+ppMayus(PP_MESES[mes]); }
 function rpArchivoSalarios(R){
@@ -10076,12 +10101,16 @@ function rpImportarInternas(texto){
 }
 function rpAlLlegarInternas(snap){
   var fs = [], cs = [];
+  var ch = [];
   snap.docs.forEach(function(d){
-    var x = d.data(); if(!x || !Array.isArray(x.filas)) return;
+    var x = d.data();
+    if(d.id==="CHEQUES" && x && Array.isArray(x.nombres)){ ch = x.nombres.filter(function(n){ return typeof n==="string" && n.length<120; }).map(rpClaveNombre); return; }
+    if(!x || !Array.isArray(x.filas)) return;
     if(d.id==="COLABORADORES") x.filas.forEach(function(f){ var g = rpColaboradorValido(f); if(g && !cs.some(function(y){ return y.cuenta===g.cuenta && y.nombre===g.nombre; })) cs.push(g); });
+    else if(d.id==="CHEQUES") return;
     else if(d.id==="GENERAL") x.filas.forEach(function(f){ var g = rpInternaValida(f); if(g && !fs.some(function(y){ return y.cuenta===g.cuenta && y.nombre===g.nombre; })) fs.push(g); });
   });
-  STATE.mod5.internas = fs; STATE.mod5.colaboradores = cs;
+  STATE.mod5.internas = fs; STATE.mod5.colaboradores = cs; STATE.mod5.cheques = ch;
   if(!snap.metadata || snap.metadata.fromCache!==true) RB_BASE.listo.internas = true;
   rbAlCambiarBase();
 }
@@ -10144,7 +10173,7 @@ function rpPlanillasHtml(){
     '<p class="desc">Cada planilla se comprueba contra sus propios totales antes de usarla. Van al archivo los préstamos que cuadran con la plantilla general y una línea por empresa que cobra (teléfono, refresquería, Son Import); los salarios, en su archivo aparte. Lo que no se puede probar queda pendiente con su alerta.</p>' +
     (ps.length>1 ? '<div class="pp-acciones"><button class="btn-plegar" id="rpAbrirTodas">Desplegar todas</button><button class="btn-plegar" id="rpCerrarTodas">Recoger todas</button></div>' : '') +
     orden.map(function(o){
-      var p = o.p, R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas, colab), abierta = ps.length===1 || !!abiertas[p.id];
+      var p = o.p, R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas, colab, rpCheques()), abierta = ps.length===1 || !!abiertas[p.id];
       var titulo = (R.empresa || rpEmpresaDeEncabezado(p.lectura.empresa) || "Planilla") + (R.anio ? ' · '+(R.q===1?'1ª':'2ª')+' quincena de '+PP_MESES[R.mes]+' '+R.anio : '') +
         (rpSufijo(p, ps) ? ' · planilla'+rpSufijo(p, ps).replace(" -","") : '') + (rpRepetidaDe(p, ps) ? ' · REPETIDA' : '');
       var rep = rpRepetidaDe(p, ps), suf = rpSufijo(p, ps);
@@ -10152,7 +10181,11 @@ function rpPlanillasHtml(){
       var archS = rep ? null : rpArchivoSalarios(R), totalS = rpTotalSalarios(R), nombreS = R.empresa ? rpConSufijo(rpNombreArchivoSalarios(R.empresa, new Date()), suf) : "";
       var cab = '<div class="step-head rp-head" data-id="'+rbAtr(p.id)+'" role="button" tabindex="0"><div class="lado"><span class="chev">▼</span><h4>'+esc(titulo)+'</h4></div>' +
         '<span class="count">'+(R.errores.length ? 'no cuadra'
-          : 'retenciones '+(R.externas.length+R.internas.length)+' · B/ '+fmt(total)+' — salarios '+R.salarios.length+' · B/ '+fmt(rpTotalSalarios(R))+(ali?' — ⚠ '+ali+' pendientes':''))+
+          : (function(){
+              var pr = R.pendientes.filter(function(it){ return it.descripcion!=="Salario neto"; }).length, psal = R.pendientes.length - pr;
+              return 'retenciones '+(R.externas.length+R.internas.length)+' · B/ '+fmt(total)+(pr?' (⚠ '+pr+')':'')+
+                ' — salarios '+R.salarios.length+' · B/ '+fmt(rpTotalSalarios(R))+(R.cheques.length?' · cheques '+R.cheques.length:'')+(psal?' (⚠ '+psal+')':'');
+            })())+
           (p.descargas.length?' — '+p.descargas.map(function(z){ return z.tipo==="salarios" ? "salarios bajados" : "retenciones bajadas"; }).join(", "):'')+'</span></div>';
       if(!abierta) return '<div class="step-block plegado">'+cab+'</div>';
       var cuerpo = '<p class="cg-note">Recibida '+esc(p.recibido)+(p.nombre?' de '+esc(p.nombre):'')+(p.archivo?' · <a href="/_blob/'+p.archivo+'" target="_blank" rel="noopener">ver el PDF</a>':'')+'</p>';
@@ -10161,31 +10194,54 @@ function rpPlanillasHtml(){
       if(R.errores.length){
         cuerpo += '<div class="pp-error">La planilla no cuadra con sus propios totales, así que no se usa nada de ella: alguna cifra se leyó mal. Revisá el PDF.<br>'+R.errores.map(esc).join("<br>")+'</div>';
       } else {
+        // Dos bloques, cada uno con sus propios pendientes (pedido de Diba, 30-nov-2026): las RETENCIONES
+        // (archivo de retenciones) y los SALARIOS (archivo de planilla, aparte).
+        var pendRet = R.pendientes.filter(function(it){ return it.descripcion!=="Salario neto"; });
+        var pendSal = R.pendientes.filter(function(it){ return it.descripcion==="Salario neto"; });
+        var titulo2 = function(t){ return '<h4 style="margin:18px 0 8px;padding-bottom:6px;border-bottom:2px solid var(--line)">'+t+'</h4>'; };
+        var sub = function(t){ return '<h4 style="margin:12px 0 6px;font-size:14px">'+t+'</h4>'; };
+        var alerta = function(it){ return '<span class="pp-error" style="display:inline-block;margin:0;padding:4px 8px">'+esc(it.motivo)+'</span>'; };
+        // --- Retenciones ---
+        cuerpo += titulo2('Retenciones · '+(R.externas.length+R.internas.length)+' líneas · B/ '+fmt(total)+(pendRet.length?' · ⚠ '+pendRet.length+' pendientes':''));
         if(R.externas.length || R.internas.length){
-          cuerpo += '<h4 style="margin:14px 0 6px">Van al archivo</h4>' + tabla(R.externas, [
+          cuerpo += sub('Van al archivo') + tabla(R.externas, [
             { f:function(it){ return esc(it.fila.entidad)+'<div class="cg-note">'+esc(it.empleado)+' · cta <span class="pp-cta">'+esc(it.fila.cuenta)+'</span>'+(it.nota?'<br>'+esc(it.nota):'')+'</div>'; } },
             { f:function(it){ return esc(it.desc); } }, { der:1, f:function(it){ return fmt(it.monto); } } ]) +
           tabla(R.internas, [
             { f:function(g){ return esc(g.fila.nombre)+'<div class="cg-note">'+g.desglose.map(function(it){ return esc(it.empleado)+' '+fmt(it.monto); }).join(" · ")+'</div>'; } },
             { f:function(g){ return esc(g.desc); } }, { der:1, f:function(g){ return '<b>'+fmt(g.monto)+'</b>'; } } ]);
-        }
-        if(R.pendientes.length){
-          cuerpo += '<h4 style="margin:14px 0 6px">⚠ Pendientes · no salen hasta resolverlos</h4>' + tabla(R.pendientes, [
+        } else cuerpo += '<div class="empty-skip">Ninguna retención de esta planilla va al archivo.</div>';
+        if(pendRet.length){
+          cuerpo += sub('⚠ Pendientes de retenciones · no salen hasta resolverlos') + tabla(pendRet, [
             { f:function(it){ return esc(it.empleado)+'<div class="cg-note">'+esc(it.descripcion)+'</div>'; } },
-            { f:function(it){ return '<span class="pp-error" style="display:inline-block;margin:0;padding:4px 8px">'+esc(it.motivo)+'</span>'; } },
-            { der:1, f:function(it){ return fmt(it.monto); } } ]);
+            { f:alerta }, { der:1, f:function(it){ return fmt(it.monto); } } ]);
         }
         if(R.noSePagan.length){
-          cuerpo += '<h4 style="margin:14px 0 6px">No se pagan</h4>' + tabla(R.noSePagan, [
+          cuerpo += sub('No se pagan') + tabla(R.noSePagan, [
             { f:function(it){ return esc(it.empleado)+'<div class="cg-note">'+esc(it.descripcion)+'</div>'; } },
             { f:function(it){ return esc(it.motivo); } }, { der:1, f:function(it){ return fmt(it.monto); } } ]);
         }
         cuerpo += '<div class="pp-acciones"><button class="btn-export rp-bajar" data-id="'+rbAtr(p.id)+'"'+(arch?'':' disabled')+'>Descargar '+esc(nombre)+' · B/ '+fmt(total)+'</button>' +
           (R.internas.length ? '<button class="btn-plegar rp-desglose" data-id="'+rbAtr(p.id)+'">Descargar el desglose</button>' : '') + '</div>';
+        // --- Salarios ---
+        cuerpo += titulo2('Salarios · '+R.salarios.length+' · B/ '+fmt(totalS)+(R.cheques.length?' · cheques '+R.cheques.length:'')+(pendSal.length?' · ⚠ '+pendSal.length+' pendientes':''));
         if(R.salarios.length){
-          cuerpo += '<h4 style="margin:18px 0 6px">Salarios · archivo de planilla aparte</h4>' + tabla(R.salarios, [
+          cuerpo += sub('Van al archivo de planilla') + tabla(R.salarios, [
             { f:function(s){ return esc(s.empleado)+'<div class="cg-note">cta <span class="pp-cta">'+esc(s.fila.cuenta)+'</span> · '+esc(s.fila.nombre)+'</div>'; } },
             { f:function(s){ return esc(s.desc); } }, { der:1, f:function(s){ return fmt(s.monto); } } ]);
+        } else cuerpo += '<div class="empty-skip">Ningún salario de esta planilla va al archivo.</div>';
+        if(pendSal.length){
+          cuerpo += sub('⚠ Pendientes de salarios · no salen hasta resolverlos') + tabla(pendSal, [
+            { f:function(it){ return esc(it.empleado)+'<div class="cg-note">Salario neto</div>'; } },
+            { f:function(it){ return alerta(it)+' <button class="btn-plegar rp-cheque" data-nombre="'+rbAtr(it.empleado)+'">Pago por cheque</button>'; } },
+            { der:1, f:function(it){ return fmt(it.monto); } } ]) +
+            (pendSal.length>1 ? '<div class="pp-acciones"><button class="btn-plegar rp-cheque-todos" data-nombres="'+rbAtr(JSON.stringify(pendSal.map(function(it){ return it.empleado; })))+'">Los '+pendSal.length+' salarios sin cuenta, por cheque</button></div>' : '');
+        }
+        if(R.cheques.length){
+          cuerpo += sub('Pago por cheque · '+R.cheques.length+' · B/ '+fmt(R.cheques.reduce(function(t, s){ return t + rpCentavos(s.monto); }, 0)/100)) + tabla(R.cheques, [
+            { f:function(s){ return esc(s.empleado)+'<div class="cg-note">Salario neto · no va al archivo del banco</div>'; } },
+            { f:function(s){ return '<button class="btn-plegar rp-cheque-quitar" data-nombre="'+rbAtr(s.empleado)+'">Quitar de cheque</button>'; } },
+            { der:1, f:function(s){ return fmt(s.monto); } } ]);
         }
         cuerpo += '<div class="pp-acciones"><button class="btn-export rp-bajar-sal" data-id="'+rbAtr(p.id)+'"'+(archS?'':' disabled')+'>Descargar '+esc(nombreS)+' · '+R.salarios.length+' salarios · B/ '+fmt(totalS)+'</button></div>';
       }
@@ -10220,6 +10276,18 @@ function rpBind(){
     h.addEventListener("click", alternar);
     h.addEventListener("keydown", function(e){ if(e.key==="Enter" || e.key===" "){ e.preventDefault(); alternar(); } });
   });
+  app.querySelectorAll(".rp-cheque").forEach(function(b){ b.onclick = function(){ rpMarcarCheque(b.getAttribute("data-nombre"), true); rbRedibujar(); }; });
+  app.querySelectorAll(".rp-cheque-quitar").forEach(function(b){ b.onclick = function(){ rpMarcarCheque(b.getAttribute("data-nombre"), false); rbRedibujar(); }; });
+  app.querySelectorAll(".rp-cheque-todos").forEach(function(b){
+    b.onclick = function(){
+      var ns = []; try{ ns = JSON.parse(b.getAttribute("data-nombres")) || []; }catch(e){}
+      confirmar("¿Marcar los "+ns.length+" salarios sin cuenta como pago por cheque? Queda guardado para las próximas planillas: "+ns.join(", ")+".").then(function(ok){
+        if(!ok) return;
+        ns.forEach(function(n){ if(typeof n==="string") rpMarcarCheque(n, true); });
+        rbRedibujar();
+      });
+    };
+  });
   var abT = document.getElementById("rpAbrirTodas"), ceT = document.getElementById("rpCerrarTodas");
   if(abT) abT.onclick = function(){ m.planillasAbiertas = {}; (m.planillas||[]).forEach(function(p){ m.planillasAbiertas[p.id] = true; }); rbRedibujar(); };
   if(ceT) ceT.onclick = function(){ m.planillasAbiertas = {}; rbRedibujar(); };
@@ -10227,7 +10295,7 @@ function rpBind(){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
       if(rpRepetidaDe(p, m.planillas)) return;
-      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), arch = rpArchivo(R); if(!arch) return;
+      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques()), arch = rpArchivo(R); if(!arch) return;
       var hoy = new Date(), nombre = rpConSufijo(rbNombreArchivo(R.empresa, hoy), rpSufijo(p, m.planillas)), idp = rbIdPeriodo(R.empresa, R.anio, R.mes, R.q), ya = rbGeneradas()[idp], total = rpTotal(R);
       // Otra planilla de la misma empresa y quincena baja su propio archivo: solo se avisa si es este mismo.
       if(ya && ya.archivo!==nombre) ya = null;
@@ -10250,7 +10318,7 @@ function rpBind(){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
       if(rpRepetidaDe(p, m.planillas)) return;
-      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), arch = rpArchivoSalarios(R); if(!arch) return;
+      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques()), arch = rpArchivoSalarios(R); if(!arch) return;
       var hoy = new Date(), nombre = rpConSufijo(rpNombreArchivoSalarios(R.empresa, hoy), rpSufijo(p, m.planillas)), total = rpTotalSalarios(R);
       var ya = p.descargas.filter(function(z){ return z.tipo==="salarios"; })[0];
       (ya ? confirmar("Ya se descargó un archivo de salarios de esta planilla ("+ya.fecha+", B/ "+fmt(ya.total)+"). Este trae solo los que no salieron ahí. ¿Descargarlo?") : Promise.resolve(true))
@@ -10267,7 +10335,7 @@ function rpBind(){
   app.querySelectorAll(".rp-desglose").forEach(function(b){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
-      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores()), nombre = rpConSufijo(rbNombreArchivo(R.empresa, new Date()), rpSufijo(p, m.planillas));
+      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques()), nombre = rpConSufijo(rbNombreArchivo(R.empresa, new Date()), rpSufijo(p, m.planillas));
       guardarArchivo(nombre.replace(/\.csv$/, " - desglose.txt"), rpDesgloseTexto(R, nombre), "text/plain;charset=utf-8");
     };
   });
