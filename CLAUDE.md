@@ -58,7 +58,7 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 |---|--------|--------|
 | 1 | Conciliador Caja y Banco | Construido — ver PRD específico abajo |
 | 2 | Revisión de movimientos pendientes | Pendiente de definir |
-| 3 | Conciliador de auxiliares | Pendiente de definir |
+| 3 | Conciliación bancaria | Construido (1-dic-2026) — buzón donde el equipo manda los archivos del mes y quien concilia los carga en el Módulo 1. Reemplaza al «Conciliador de auxiliares». Ver abajo |
 | 4 | Plantilla de pagos STG | Construido — plantilla madre compartida y editable, generador del archivo, lectura de facturas desde fotos y entrada automática desde WhatsApp. Ver abajo |
 | 5 | Plantilla de pagos Banistmo | Retenciones de planilla (plantilla general, 26-nov-2026) y lectura de la planilla en PDF que llega por WhatsApp, con el archivo de retenciones y el de salarios aparte (30-nov-2026). Pendiente: los pagos a proveedores por Banistmo. Ver abajo |
 
@@ -77,6 +77,18 @@ Valida en una sola pasada que la venta reportada manualmente por las cajeras lle
 **Parámetros configurables**: ventana de días (default 3), tolerancia en B/ (default 0.01).
 
 **Pendiente de validar con datos de producción** (ver PRD del módulo): Paso 1 no probado aún con montos reales (el reporte de prueba compartido traía ceros); y si algún día el diario de Caja General no trae línea de débito separada por banco/método, el hallazgo del Paso 2 no se detectaría — asunción a confirmar.
+
+### Módulo 3 — Conciliación bancaria
+
+Pedido de Diba (1-dic-2026): el equipo entra a la página con su cuenta de Claude y le **manda los estados de cuenta** del mes de cada empresa; ella concilia desde la suya con el Módulo 1. Reemplaza al «Conciliador de auxiliares», que nunca se construyó.
+
+- **Enviar**: archivo + empresa + mes + qué archivo es (las casillas del Módulo 1: estados primero, después VISA, navegadores, informe de cajeras y resumen en tránsito). La casilla se **propone por el contenido** (`cbCasillaSugerida`) y antes de mandar se valida con la misma regla de la casilla del conciliador (`validarArchivoParaCasilla`): un estado de Banistmo en la de St. Georges se rechaza al enviarlo, no al conciliar. Las cuentas adicionales de St. Georges no se distinguen por el encabezado: esas las elige la persona.
+- **Recibidos**: agrupados por empresa y mes; «Cargar todos en el conciliador» trae cada archivo, lo vuelve a validar, lo pone en su casilla (`STATE.files`) y abre el Módulo 1. Con dos archivos de la misma casilla gana el más reciente y el viejo se ve atenuado. «Descargar» y «✕» (quita para todo el equipo).
+- **Dónde viaja**: en la **base** de la página, no como asset — el almacén de assets no acepta Excel y la subida de assets para quien no edita no está habilitada en todas partes. `envios/<id>` `{empresa, mes:"AAAA-MM", casilla, nombre, tam, partes, gz, sha, de, nota, ts}` y `partes/<id>-<n>` `{envio, n, b64}`: gzip (si el navegador lo trae) + base64 en trozos de 190,000 caracteres (el tope de un documento es 256 KiB). Se escriben primero los trozos y al final el envío, así nadie ve uno a medias. Tope 15 MB por archivo.
+- **Llega entero o no se usa**: al traerlo se compara el tamaño y la huella SHA-256. `cbEnvioValido` filtra todo lo que llega de la base (casilla conocida, mes válido, partes 1–200, id con forma).
+- **No entra al respaldo de Supabase, a propósito**: es un buzón de paso — los archivos se quitan una vez conciliados y los originales los tiene el banco. Si algún día se quiere respaldar, sumar `envios` y `partes` en los dos lados.
+- **Quién puede mandar**: escribir en la base exige nivel **Colaborador** (`interact`) dentro de la organización de Diba en claude.ai, o **Editor** invitado por correo si es de afuera (y un Editor también puede publicar versiones de la página). Alguien de afuera con acceso de solo lectura ve la página pero no puede enviar: el error lo dice («pedí acceso de colaborador»).
+- Como página suelta no hay base: el módulo lo dice y manda a subir los archivos directo en el Módulo 1.
 
 ### Módulo 4 — Plantilla de pagos STG
 
@@ -251,6 +263,17 @@ Arma el `.csv` que se sube a la banca en línea de **Banistmo**. Diba (26-nov-20
 - Lo que sale en un archivo queda anotado en la planilla (`pagadas`, por empleado + descripción + monto) y **no se vuelve a incluir**: lo pendiente se puede pagar después, cuando se resuelve, en otro archivo.
 - La de **Shopping Center Building** (II nov, 42 empleados, neto 10,978.83) dio 11 líneas de retenciones por 1,010.80 y 30 salarios por 8,157.23; quedaron pendientes 12 salarios sin cuenta en la plantilla de colaboradores, Maickol Valdez (Banistmo) y Marilyn Aviles (Banco General), que no están en la plantilla general.
 - La SOLDEMI real dio: Banco Nacional 77.66 (cruzado), Shopping Center 20, Son Import 15, Shopping Market 52.40 (36.55 + 15.85) — 165.06 en 4 líneas —, Banco General 40.48 pendiente por no estar en la plantilla, I.S.R. 10 y dos préstamos internos (10 y 20) sin pagar.
+
+**Pendientes del módulo 5** (al 1-dic-2026, con las planillas de la II quincena de noviembre):
+
+- **64 salarios sin cuenta** en la plantilla de colaboradores (B/ 13,935.33): BLVD 8, BOUTI 5, Petty 2, Shopping 12, Panafruit 37 (tres planillas). Falta la cuenta de Banistmo o marcarlos «Pago por cheque». Se le mandó a Diba el Excel «cuentas que faltan» para completar.
+- **Retenciones (18 líneas, B/ 826.53)**:
+  - falta la línea de la persona en **Presta Panamá** (Stephanie Pinzón, Oscar Serrano, Carmen Morales, Rita Camarena, Sherlyne Guevara, Yatzaris Gutiérrez, Yorlena Planes, Genaro González) y en **Ecaseso** (Elvia Arauz ×3, Josefa Aparicio): la cuenta es la que ya está;
+  - corregir **STEPHANY → STEPHANIE PINZON** (Banco Nacional);
+  - falta la cuenta del préstamo de Roy García (Banco Nacional), Aracellys Gaitán (Caja de Ahorros), Yenifer Muñoz (St. Georges), Maickol Valdez (Banistmo) y Marilyn Aviles (Banco General).
+- **Por confirmar con el listado de empleados** (los listados de dic-2025 y dic-2026 traen cédula y correo, **no cuentas**): «Guillermo» de Panafruit es Guillermo Montezuma por la cédula (la transcripción le cortó el apellido) y tiene cuenta; «Argelio Santo» sería el ARGELIO RÍOS de la plantilla. El listado tiene cédulas repetidas entre personas distintas (cinco pares) y un correo compartido: no sirve como llave sin revisar.
+- **Pagos a proveedores por Banistmo**: «En preparación».
+- **Respaldo**: la corrida del 30-nov respaldó un solo documento y dejó anotado que las planillas nuevas e `internas/COLABORADORES` quedaron sin respaldar. Revisar la siguiente.
 
 **St. Georges no tiene límite de caracteres** en la descripción (Diba, 19-nov-2026): por eso la línea agrupada de STG no se recorta.
 

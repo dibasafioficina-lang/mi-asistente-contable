@@ -580,6 +580,7 @@ var STATE = {
   mod4:{ filas:null, plantilla:undefined, importe:null, editando:null, sinGuardar:false, empresa:"", q:"", plegados:{}, madreAbierta:false,
          alta:{ abierta:false, empresa:"", cuenta:"", nombre:"", banco:"", error:"" }, pagos:null, descargas:{}, errorForm:"", fotos:[], bandeja:[], minis:{}, leyendo:false,
          form:{ empresa:"", benef:"", factura:"", monto:"", todas:false } },
+  mod3:{ form:{ empresa:"", mes:"", casilla:"", nota:"", archivo:"", bytes:null, filas:null }, de:"", error:"", ok:"", enviando:false, cargando:false },
   mod5:{ filas:null, generadas:null, internas:null, colaboradores:null, cheques:null, importeColab:null, planillas:[], planillasAbiertas:{}, importeInternas:null, madreAbierta:false, sinGuardar:false, importe:null, filtro:"", errorGen:"",
          alta:{ ruc:"", entidad:"", cuenta:"", ruta:"", persona:"", monto:"", tipo:"52", error:"" },
          gen:{ empresa:"", q:(new Date().getDate()<=15?1:2), mes:new Date().getMonth(), anio:new Date().getFullYear(), ajustes:{} } },
@@ -615,7 +616,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.11.25";
+var APP_VERSION = "2026.12.01";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10623,10 +10624,346 @@ function renderModulo5(){
   rpBind();
 }
 
+/* ---- Módulo 3 — Conciliación bancaria: el buzón de archivos del mes ----
+   Pedido de Diba (1-dic-2026): el equipo entra a la página con su cuenta de Claude y le manda los estados de
+   cuenta (y demás archivos del mes) de cada empresa, para que ella concilie con el Módulo 1 desde su cuenta.
+
+   - El archivo viaja en la BASE de la página (`envios/<id>` + `partes/<id>-<n>`), no como asset: el almacén
+     de assets no acepta Excel y, para quien no edita la página, subir assets no está habilitado en todas
+     partes. Va comprimido (gzip, si el navegador lo trae) y en base64, partido en trozos de <256 KiB, que es
+     el tope de un documento. Primero se escriben los trozos y al final el envío: quien lee nunca ve uno a medias.
+   - Lleva su huella (SHA-256): al cargarlo se comprueba que llegó entero. Un estado de cuenta con un trozo
+     cambiado concilia otra cosa, sin avisar.
+   - Antes de mandarlo se valida con la MISMA regla de la casilla del conciliador (`validarArchivoParaCasilla`):
+     un estado de Banistmo en la casilla de St. Georges se rechaza acá, no cuando Diba ya está conciliando.
+   - Un documento de la base es dato de afuera: `cbEnvioValido` lo filtra y el nombre del archivo se escapa. */
+var CB_PARTE = 190000;               // caracteres de base64 por documento (el tope es 256 KiB)
+var CB_MAX_BYTES = 15 * 1024 * 1024; // un navegador de Caja General de Shopping pesa unos megas
+var CB_BASE = { iniciada:false, estado:"", db:null, envios:[], listo:false, error:"" };
+var CB_CASILLAS = ["estBanistmo","estStg","estBancoGeneral"]
+  .concat(CUENTAS_EXTRA.map(function(c){ return c.keyEst; }))
+  .concat(["retVisa","diarioCaja","reporte","diarioBanistmo","diarioStg","diarioBancoGeneral"])
+  .concat(CUENTAS_EXTRA.map(function(c){ return c.keyDiario; }))
+  .concat(["transitoPrevio"]);
+function cbNombreCasilla(k){ return String(FILE_LABELS[k]||k).replace(/\s*\(Paso \d\)\s*$/, ""); }
+function cbTexto(s, max){ return String(s===null||s===undefined?"":s).replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max||80); }
+function cbEmpresa(s){ return cbTexto(s, 60).toUpperCase(); }
+function cbMesValido(s){ return /^20\d\d-(0[1-9]|1[0-2])$/.test(String(s||"")); }
+var CB_MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+function cbMesTexto(s){ if(!cbMesValido(s)) return ""; var p = s.split("-"); return CB_MESES[parseInt(p[1],10)-1]+" "+p[0]; }
+function cbMesAnterior(hoy){
+  var d = hoy || new Date(), a = d.getFullYear(), m = d.getMonth();   // getMonth: 0 = enero → el anterior es diciembre
+  if(m===0){ a--; m = 12; }
+  return a+"-"+(m<10?"0":"")+m;
+}
+// Un envío que llega de la base → objeto limpio, o null. Nada de afuera entra sin pasar por acá.
+function cbEnvioValido(id, x){
+  if(!x || typeof x!=="object" || !/^[a-z0-9-]{6,60}$/.test(String(id||""))) return null;
+  if(CB_CASILLAS.indexOf(x.casilla)===-1 || !cbMesValido(x.mes)) return null;
+  var partes = x.partes, tam = x.tam;
+  if(typeof partes!=="number" || partes<1 || partes>200 || Math.floor(partes)!==partes) return null;
+  if(typeof tam!=="number" || tam<1 || tam>CB_MAX_BYTES) return null;
+  var empresa = cbEmpresa(x.empresa), nombre = cbTexto(x.nombre, 120);
+  if(!empresa || !nombre) return null;
+  return { id:String(id), empresa:empresa, mes:x.mes, casilla:x.casilla, nombre:nombre, tam:tam, partes:partes,
+           gz:x.gz===true, sha:/^[0-9a-f]{64}$/.test(String(x.sha||"")) ? x.sha : "",
+           de:cbTexto(x.de, 60), nota:cbTexto(x.nota, 200), ts:typeof x.ts==="number" ? x.ts : 0 };
+}
+// Agrupados por empresa y mes: el mes más reciente arriba, las empresas en orden alfabético.
+function cbAgrupar(envios){
+  var g = {};
+  envios.forEach(function(e){ var k = e.mes+"|"+e.empresa; (g[k] = g[k] || { mes:e.mes, empresa:e.empresa, envios:[] }).envios.push(e); });
+  return Object.keys(g).map(function(k){ return g[k]; }).sort(function(a, b){
+    return a.mes!==b.mes ? (a.mes<b.mes?1:-1) : (a.empresa<b.empresa?-1:a.empresa>b.empresa?1:0);
+  }).map(function(gr){
+    gr.envios.sort(function(a, b){ return CB_CASILLAS.indexOf(a.casilla)-CB_CASILLAS.indexOf(b.casilla) || b.ts-a.ts; });
+    // Dos archivos para la misma casilla: al cargar gana el más reciente, y se avisa.
+    var vistas = {};
+    gr.envios.forEach(function(e){ e.repetida = !!vistas[e.casilla]; vistas[e.casilla] = true; });
+    return gr;
+  });
+}
+function cbABase64(u8){
+  var s = "", T = 0x8000;
+  for(var i=0;i<u8.length;i+=T) s += String.fromCharCode.apply(null, u8.subarray(i, i+T));
+  return btoa(s);
+}
+function cbDeBase64(b64){
+  var s = atob(b64), u8 = new Uint8Array(s.length);
+  for(var i=0;i<s.length;i++) u8[i] = s.charCodeAt(i);
+  return u8;
+}
+function cbPartir(b64){
+  var out = [];
+  for(var i=0;i<b64.length;i+=CB_PARTE) out.push(b64.slice(i, i+CB_PARTE));
+  return out.length ? out : [""];
+}
+function cbPorStream(u8, Ctor){
+  return new Response(new Blob([u8]).stream().pipeThrough(new Ctor("gzip"))).arrayBuffer().then(function(b){ return new Uint8Array(b); });
+}
+function cbComprimir(u8){
+  if(typeof CompressionStream==="undefined" || typeof Response==="undefined") return Promise.resolve({ datos:u8, gz:false });
+  return cbPorStream(u8, CompressionStream).then(function(z){ return { datos:z, gz:true }; }, function(){ return { datos:u8, gz:false }; });
+}
+function cbDescomprimir(u8, gz){
+  if(!gz) return Promise.resolve(u8);
+  if(typeof DecompressionStream==="undefined") return Promise.reject(new Error("este navegador no puede descomprimir el archivo"));
+  return cbPorStream(u8, DecompressionStream);
+}
+function cbHuella(u8){
+  var s = typeof crypto!=="undefined" && crypto.subtle;
+  if(!s) return Promise.resolve("");
+  return s.digest("SHA-256", u8).then(function(b){
+    return Array.prototype.map.call(new Uint8Array(b), function(x){ return (x<16?"0":"")+x.toString(16); }).join("");
+  }, function(){ return ""; });
+}
+function cbLeerFilas(u8){
+  var wb = leerLibro(u8);
+  var rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:null});
+  rows.hojas = {};
+  wb.SheetNames.forEach(function(sn){ rows.hojas[sn] = XLSX.utils.sheet_to_json(wb.Sheets[sn], {header:1, raw:true, defval:null}); });
+  return rows;
+}
+// La casilla que se le propone a quien sube el archivo, mirando su contenido. Las cuentas adicionales de
+// St. Georges no se distinguen por el encabezado: para esas, la elige la persona.
+function cbCasillaSugerida(rows){
+  var id = null; try{ id = identificarArchivo(rows); }catch(e){}
+  if(id==="estado"){
+    var b = null; try{ b = bancoDeEstado(rows); }catch(e){}
+    return b==="banistmo" ? "estBanistmo" : b==="stg" ? "estStg" : b==="bancogeneral" ? "estBancoGeneral" : "";
+  }
+  return CB_CASILLAS.indexOf(id)!==-1 ? id : "";
+}
+
+function cbIniciarBase(){
+  var B = CB_BASE;
+  if(B.iniciada) return;
+  B.iniciada = true;
+  var c = typeof window!=="undefined" ? window.claude : null;
+  if(!c || typeof c.use!=="function"){ B.estado = "local"; return; }
+  B.estado = "conectando";
+  c.use("db").then(function(db){
+    if(!db){ B.estado = "local"; cbRedibujar(); return; }
+    B.db = db; B.estado = "compartida";
+    setTimeout(function(){ if(!B.listo){ B.error = "La base compartida está tardando en responder. Si sigue así, recargá la página."; cbRedibujar(); } }, 10000);
+    db.collection("envios").onSnapshot(function(snap){
+      var l = [];
+      (snap && snap.docs || []).forEach(function(d){ var e = cbEnvioValido(d.id, d.data()); if(e) l.push(e); });
+      B.envios = l; B.listo = true; B.error = ""; cbRedibujar();
+    }, function(err){ B.error = "Se perdió la conexión con la base compartida"+(err && err.code ? " ("+err.code+")" : "")+". Recargá la página."; cbRedibujar(); });
+    cbRedibujar();
+  }, function(){ B.estado = "local"; cbRedibujar(); });
+}
+function cbRedibujar(){ if(STATE.view==="modulo3") renderModulo3(); }
+function cbId(){
+  var r = ""; for(var i=0;i<10;i++) r += "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random()*36)];
+  return Date.now().toString(36)+"-"+r;
+}
+// Sube el archivo elegido → promesa. Escribe los trozos de a uno y el envío al final.
+function cbEnviar(){
+  var B = CB_BASE, m = STATE.mod3, f = m.form;
+  if(!B.db) return Promise.resolve();
+  var empresa = cbEmpresa(f.empresa);
+  if(!f.archivo){ m.error = "Elegí el archivo."; return Promise.resolve(); }
+  if(!empresa){ m.error = "Escribí de qué empresa es."; return Promise.resolve(); }
+  if(!cbMesValido(f.mes)){ m.error = "Elegí el mes."; return Promise.resolve(); }
+  if(CB_CASILLAS.indexOf(f.casilla)===-1){ m.error = "Elegí qué archivo es."; return Promise.resolve(); }
+  var err = null; try{ err = validarArchivoParaCasilla(f.casilla, f.filas); }catch(e){ err = null; }
+  if(err){ m.error = err; return Promise.resolve(); }
+  var id = cbId(), u8 = f.bytes, nombre = cbTexto(f.archivo, 120);
+  m.enviando = true; m.error = ""; cbRedibujar();
+  return Promise.all([cbHuella(u8), cbComprimir(u8)]).then(function(r){
+    var sha = r[0], partes = cbPartir(cbABase64(r[1].datos)), i = 0;
+    function siguiente(){
+      if(i>=partes.length) return Promise.resolve();
+      var n = i++;
+      return B.db.doc("partes/"+id+"-"+n).set({ envio:id, n:n, b64:partes[n] }).then(siguiente);
+    }
+    return siguiente().then(function(){
+      return B.db.doc("envios/"+id).set({ empresa:empresa, mes:f.mes, casilla:f.casilla, nombre:nombre, tam:u8.length,
+        partes:partes.length, gz:r[1].gz, sha:sha, de:cbTexto(m.de, 60), nota:cbTexto(f.nota, 200), ts:Date.now() });
+    });
+  }).then(function(){
+    m.ok = "Enviado: "+nombre+" — "+cbNombreCasilla(f.casilla)+" de "+empresa+", "+cbMesTexto(f.mes)+".";
+    m.form = { empresa:f.empresa, mes:f.mes, casilla:"", nota:"", archivo:"", bytes:null, filas:null };
+  }, function(e){
+    m.error = "No se pudo enviar: "+(e && (e.code==="quota_exceeded" ? "la base está llena, pedile a Diba que quite los archivos ya conciliados" : e.code==="invalid_argument" ? "tu cuenta no tiene permiso para escribir en esta página (pedí acceso de colaborador)" : (e.message||e.code)) || "error desconocido")+".";
+    // Lo que alcanzó a subir sin su envío no lo ve nadie; se intenta limpiar.
+    cbBorrarPartes(id, 200);
+  }).then(function(){ m.enviando = false; cbRedibujar(); });
+}
+function cbBorrarPartes(id, n){
+  var B = CB_BASE, i = 0;
+  function sig(){ if(i>=n) return Promise.resolve(); var k = i++; return B.db.doc("partes/"+id+"-"+k).delete().then(sig, sig); }
+  return B.db ? sig() : Promise.resolve();
+}
+// Trae un envío completo → promesa con sus bytes, comprobando la huella.
+function cbTraer(e){
+  var B = CB_BASE, trozos = [], i = 0;
+  function sig(){
+    if(i>=e.partes) return Promise.resolve();
+    var k = i++;
+    return B.db.doc("partes/"+e.id+"-"+k).get().then(function(d){
+      var x = d && d.exists ? d.data() : null;
+      if(!x || typeof x.b64!=="string" || x.envio!==e.id || x.n!==k) throw new Error("falta el trozo "+(k+1)+" de "+e.partes);
+      trozos.push(x.b64);
+    }).then(sig);
+  }
+  return sig().then(function(){ return cbDescomprimir(cbDeBase64(trozos.join("")), e.gz); }).then(function(u8){
+    if(u8.length!==e.tam) throw new Error("llegó incompleto");
+    return cbHuella(u8).then(function(h){
+      if(e.sha && h && h!==e.sha) throw new Error("no llegó igual al que se envió (la huella no coincide)");
+      return u8;
+    });
+  });
+}
+// Carga en las casillas del Conciliador Caja y Banco. Con dos de la misma casilla gana el más reciente.
+function cbCargarEnConciliador(envios){
+  var m = STATE.mod3, porCasilla = {};
+  envios.forEach(function(e){ if(!porCasilla[e.casilla] || porCasilla[e.casilla].ts<e.ts) porCasilla[e.casilla] = e; });
+  var lista = Object.keys(porCasilla).map(function(k){ return porCasilla[k]; }), hechos = [], fallas = [], i = 0;
+  m.cargando = true; cbRedibujar();
+  function sig(){
+    if(i>=lista.length) return Promise.resolve();
+    var e = lista[i++];
+    return cbTraer(e).then(function(u8){
+      var rows = cbLeerFilas(u8), err = null;
+      try{ err = validarArchivoParaCasilla(e.casilla, rows); }catch(x){ err = null; }
+      if(err){ fallas.push(e.nombre+": "+err); return; }
+      STATE.files[e.casilla] = new File([u8], e.nombre);
+      hechos.push(cbNombreCasilla(e.casilla));
+    }, function(x){ fallas.push(e.nombre+": "+(x && x.message || "no se pudo traer")); }).then(sig);
+  }
+  return sig().then(function(){
+    m.cargando = false;
+    if(fallas.length) avisar("No se cargaron:\n\n· "+fallas.join("\n· ")+(hechos.length ? "\n\nSí se cargaron: "+hechos.join(", ")+"." : ""));
+    if(hechos.length){ STATE.results = null; STATE.view = "modulo1"; render(); } else cbRedibujar();
+  });
+}
+function cbQuitar(e){
+  var B = CB_BASE;
+  return B.db.doc("envios/"+e.id).delete().then(function(){ return cbBorrarPartes(e.id, e.partes); },
+    function(x){ avisar("No se pudo quitar: "+(x && (x.message||x.code) || "error")+"."); });
+}
+// «1-dic-2026 15:21»: sin depender del formato del navegador, que en unos dice 12/01 y en otros 01/12.
+function cbFechaHora(ts){
+  var d = new Date(ts), h = d.getHours(), mi = d.getMinutes();
+  return d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3)+"-"+d.getFullYear()+" "+(h<10?"0":"")+h+":"+(mi<10?"0":"")+mi;
+}
+function cbTamTexto(n){ return n>=1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(n/1024))+" KB"; }
+
+function renderModulo3(){
+  var m = STATE.mod3, B = CB_BASE, f = m.form;
+  if(!f.mes) f.mes = cbMesAnterior();
+  if(!m.de) m.de = cbTexto(leerPrefs().conciliacionDe, 60);
+  cbIniciarBase();
+  var crumb = '<div class="crumb"><button id="backBtn3">← Menú</button><span>/</span><span>Conciliación bancaria</span></div>';
+  if(B.estado==="local"){
+    app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">BUZÓN</span> Solo dentro de claude.ai</h3>' +
+      '<p class="desc">El buzón de archivos usa la base compartida de la página, que existe solo cuando se abre dentro de claude.ai con tu cuenta. Como página suelta, subí los archivos directo en el Conciliador Caja y Banco.</p></div>';
+    document.getElementById("backBtn3").onclick = function(){ STATE.view="menu"; render(); };
+    return;
+  }
+  if(!B.listo){
+    app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">BUZÓN</span> Conectando con la base compartida…</h3>' +
+      '<p class="desc">'+esc(B.error || "Un momento: se está trayendo lo que mandó el equipo.")+'</p></div>';
+    document.getElementById("backBtn3").onclick = function(){ STATE.view="menu"; render(); };
+    return;
+  }
+  var empresas = {}; B.envios.forEach(function(e){ empresas[e.empresa] = 1; });
+  var opts = '<option value="">— Qué archivo es —</option>' + CB_CASILLAS.map(function(k){
+    return '<option value="'+k+'"'+(f.casilla===k?' selected':'')+'>'+esc(cbNombreCasilla(k))+'</option>';
+  }).join("");
+  var envio =
+    '<div class="stage"><h3><span class="tag">ENVIAR</span> Mandar un archivo del mes</h3>' +
+    '<p class="desc">Subí el estado de cuenta (o el archivo que te pidan) tal como lo bajaste del banco o del sistema. Se revisa que sea el archivo correcto antes de mandarlo, y queda a la vista de quien concilia.</p>' +
+    (m.error ? '<div class="pp-error">'+esc(m.error)+'</div>' : '') +
+    (m.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(m.ok)+'</div>' : '') +
+    '<div class="pp-filtros">' +
+      '<label class="btn-export" style="cursor:pointer">'+(f.archivo ? 'Cambiar archivo' : 'Elegir archivo')+'<input type="file" id="cbFile" accept=".xlsx,.xls,.csv" style="display:none"></label>' +
+      (f.archivo ? '<span class="cg-note" style="align-self:center">'+esc(f.archivo)+' · '+cbTamTexto(f.bytes ? f.bytes.length : 0)+'</span>' : '') +
+    '</div>' +
+    '<div class="pp-filtros">' +
+      '<input class="cg-inp" id="cbEmpresa" list="cbEmpresas" placeholder="Empresa (ej. PETTY SHOP)" value="'+esc(f.empresa)+'">' +
+      '<datalist id="cbEmpresas">'+Object.keys(empresas).sort().map(function(e){ return '<option value="'+esc(e)+'">'; }).join("")+'</datalist>' +
+      '<input class="cg-inp" id="cbMes" type="month" value="'+esc(f.mes)+'" style="flex:0 0 auto;min-width:160px">' +
+      '<select class="cg-inp" id="cbCasilla">'+opts+'</select>' +
+    '</div>' +
+    '<div class="pp-filtros">' +
+      '<input class="cg-inp" id="cbDe" placeholder="Tu nombre" value="'+esc(m.de)+'" style="flex:0 1 220px;min-width:160px">' +
+      '<input class="cg-inp" id="cbNota" placeholder="Nota (opcional): número de cuenta, aclaraciones…" value="'+esc(f.nota)+'">' +
+      '<button class="btn-run" id="cbEnviar"'+(m.enviando||!f.archivo?' disabled':'')+'>'+(m.enviando?'Enviando…':'Enviar')+'</button>' +
+    '</div></div>';
+  var grupos = cbAgrupar(B.envios);
+  var recibidos =
+    '<div class="stage"><h3><span class="tag">RECIBIDOS</span> Archivos para conciliar</h3>' +
+    (grupos.length ? '' : '<div class="empty-skip">Todavía no llegó nada.</div>') +
+    grupos.map(function(g, gi){
+      return '<div class="cb-grupo" style="border-top:1px solid var(--line);padding:12px 0">' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">' +
+          '<b>'+esc(g.empresa)+' · '+esc(cbMesTexto(g.mes))+'</b>' +
+          '<button class="btn-export cb-cargar-todo" data-g="'+gi+'"'+(m.cargando?' disabled':'')+'>Cargar todos en el conciliador</button>' +
+        '</div>' +
+        '<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:8px"><tbody>' +
+        g.envios.map(function(e){
+          return '<tr'+(e.repetida?' style="opacity:.55"':'')+'><td><b>'+esc(cbNombreCasilla(e.casilla))+'</b>'+(e.repetida?' <span class="cg-note">(hay uno más reciente: se usa ese)</span>':'')+
+            '<div class="cg-note">'+esc(e.nombre)+' · '+cbTamTexto(e.tam)+(e.de?' · de '+esc(e.de):'')+(e.ts?' · '+esc(cbFechaHora(e.ts)):'')+'</div>' +
+            (e.nota ? '<div class="cg-note">'+esc(e.nota)+'</div>' : '')+'</td>' +
+            '<td style="white-space:nowrap;text-align:right"><button class="btn-export cb-bajar" data-id="'+esc(e.id)+'">Descargar</button> ' +
+            '<button class="btn-export cb-quitar" data-id="'+esc(e.id)+'" title="Quitar del buzón para todo el equipo">✕</button></td></tr>';
+        }).join("") + '</tbody></table></div></div>';
+    }).join("") + '</div>';
+  app.innerHTML = headerHtml() + crumb + (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') + envio + recibidos;
+  document.getElementById("backBtn3").onclick = function(){ STATE.view="menu"; render(); };
+  var inp = document.getElementById("cbFile");
+  if(inp) inp.addEventListener("change", function(ev){
+    var file = ev.target.files && ev.target.files[0]; if(!file) return;
+    if(file.size>CB_MAX_BYTES){ m.error = "El archivo pesa "+cbTamTexto(file.size)+": el tope es "+cbTamTexto(CB_MAX_BYTES)+"."; cbRedibujar(); return; }
+    var rd = new FileReader();
+    rd.onload = function(x){
+      var u8 = new Uint8Array(x.target.result), filas = null;
+      try{ filas = cbLeerFilas(u8); }catch(er){ m.error = "No se pudo leer el archivo: "+er.message; cbRedibujar(); return; }
+      f.archivo = file.name; f.bytes = u8; f.filas = filas; m.error = ""; m.ok = "";
+      var sug = cbCasillaSugerida(filas); if(sug) f.casilla = sug;
+      cbRedibujar();
+    };
+    rd.readAsArrayBuffer(file);
+  });
+  [["cbEmpresa","empresa"],["cbMes","mes"],["cbCasilla","casilla"],["cbNota","nota"]].forEach(function(p){
+    var el = document.getElementById(p[0]);
+    if(el) el.addEventListener("change", function(){ f[p[1]] = el.value; });
+  });
+  var de = document.getElementById("cbDe");
+  if(de) de.addEventListener("change", function(){ m.de = cbTexto(de.value, 60); guardarPref("conciliacionDe", m.de); });
+  var env = document.getElementById("cbEnviar");
+  if(env) env.onclick = function(){
+    ["cbEmpresa","cbMes","cbCasilla","cbNota"].forEach(function(id, i){ var el = document.getElementById(id); if(el) f[["empresa","mes","casilla","nota"][i]] = el.value; });
+    cbEnviar();
+  };
+  function porId(id){ return B.envios.filter(function(e){ return e.id===id; })[0]; }
+  app.querySelectorAll(".cb-bajar").forEach(function(b){
+    b.onclick = function(){
+      var e = porId(b.getAttribute("data-id")); if(!e) return;
+      cbTraer(e).then(function(u8){ return guardarArchivo(e.nombre, u8, "application/octet-stream"); },
+        function(x){ avisar("No se pudo traer «"+e.nombre+"»: "+(x && x.message || "error")+"."); });
+    };
+  });
+  app.querySelectorAll(".cb-quitar").forEach(function(b){
+    b.onclick = function(){
+      var e = porId(b.getAttribute("data-id")); if(!e) return;
+      confirmar("¿Quitar «"+e.nombre+"» ("+cbNombreCasilla(e.casilla)+" de "+e.empresa+") del buzón, para todo el equipo?").then(function(ok){ if(ok) cbQuitar(e); });
+    };
+  });
+  app.querySelectorAll(".cb-cargar-todo").forEach(function(b){
+    b.onclick = function(){ var g = grupos[parseInt(b.getAttribute("data-g"),10)]; if(g) cbCargarEnConciliador(g.envios); };
+  });
+}
+
 function render(){
   if(STATE.view==="menu") return renderMenu();
   if(STATE.view==="modulo1") return renderModulo1();
   if(STATE.view==="modulo2") return renderModulo2();
+  if(STATE.view==="modulo3") return renderModulo3();
   if(STATE.view==="modulo4") return renderModulo4();
   if(STATE.view==="modulo5") return renderModulo5();
 }
@@ -10667,10 +11004,12 @@ function renderMenu(){
       desc:"Retención a empleados por pagar: agrupa lo descontado vs lo pagado por destino y muestra el saldo pendiente.",
       enabled:true, icon:"🧾", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
       tagText:"1 archivo", action:"Revisar"},
-    {id:"modulo3", nombre:"Conciliador de auxiliares",
-      desc:"Compara el diario contra el auxiliar y enumera las diferencias entre ambas fuentes.",
-      enabled:false, icon:"📊", iconBg:"var(--accent-green-bg)", tag:TAG_CONCILIATORIO,
-      tagText:"2 archivos", action:"Próximamente"},
+    // Diba (1-dic-2026): reemplaza al «Conciliador de auxiliares». El equipo manda los archivos del mes y
+    // quien concilia los carga en el Conciliador Caja y Banco con un clic.
+    {id:"modulo3", nombre:"Conciliación bancaria",
+      desc:"Buzón del equipo: cada quien manda los estados de cuenta del mes de su empresa y se cargan en el conciliador con un clic.",
+      enabled:true, icon:"📥", iconBg:"var(--accent-green-bg)", tag:TAG_CONCILIATORIO,
+      tagText:"estados de cuenta", action:"Abrir"},
     {id:"modulo4", nombre:"Plantilla de pagos STG",
       desc:"Arma el archivo de pagos a St. Georges Bank de cada empresa a partir de la plantilla madre de beneficiarios: cuenta, nombre, factura y monto.",
       enabled:true, icon:"🏦", iconBg:"var(--accent-green-bg)", tag:TAG_REVISION,

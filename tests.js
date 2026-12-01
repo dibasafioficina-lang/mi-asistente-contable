@@ -7518,6 +7518,46 @@ test("marcar y desmarcar cheque queda guardado (navegador)", () => {
   eq(rpCheques().length, 0);
 });
 
+
+/* --- Módulo 3: Conciliación bancaria (buzón de archivos del mes) ---
+   Diba (1-dic-2026): el equipo manda los estados de cuenta desde su cuenta de Claude y ella concilia. */
+test("conciliación bancaria: el envío que llega de la base se valida antes de usarlo", () => {
+  const ok = { empresa:" petty shop ", mes:"2026-11", casilla:"estStg", nombre:"estado nov.xlsx", tam:1000, partes:1, gz:true, sha:"a".repeat(64), de:"Ana", ts:5 };
+  const e = cbEnvioValido("abc123-x", ok);
+  eq(e.empresa, "PETTY SHOP"); eq(e.casilla, "estStg"); eq(e.gz, true);
+  eq(cbEnvioValido("abc123-x", Object.assign({}, ok, { casilla:"otra" })), null, "casilla desconocida");
+  eq(cbEnvioValido("abc123-x", Object.assign({}, ok, { mes:"2026-13" })), null, "mes imposible");
+  eq(cbEnvioValido("abc123-x", Object.assign({}, ok, { partes:0 })), null);
+  eq(cbEnvioValido("abc123-x", Object.assign({}, ok, { tam:99e9 })), null);
+  eq(cbEnvioValido("../x", ok), null, "id con forma rara");
+  eq(cbEnvioValido("abc123-x", Object.assign({}, ok, { sha:"no" })).sha, "", "una huella mal formada no se usa");
+  eq(/</.test(cbEnvioValido("abc123-x", Object.assign({}, ok, { nombre:"<img src=x>.xlsx" })).nombre), false);
+});
+test("conciliación bancaria: el archivo se parte en trozos menores al tope de un documento y vuelve igual", () => {
+  const u8 = new Uint8Array(500000); for (let i = 0; i < u8.length; i++) u8[i] = (i * 7919) % 256;
+  const partes = cbPartir(cbABase64(u8));
+  eq(partes.length > 1, true);
+  eq(partes.every(p => p.length <= CB_PARTE), true);
+  eq(CB_PARTE < 256 * 1024 - 1000, true, "deja lugar para los demás campos del documento");
+  const vuelta = cbDeBase64(partes.join(""));
+  eq(vuelta.length, u8.length); eq(vuelta.every((b, i) => b === u8[i]), true);
+});
+test("conciliación bancaria: mes anterior y agrupado por empresa y mes, con el repetido marcado", () => {
+  eq(cbMesAnterior(new Date(2026, 0, 5)), "2025-12");
+  eq(cbMesAnterior(new Date(2026, 11, 1)), "2026-11");
+  eq(cbMesTexto("2026-11"), "noviembre 2026");
+  const mk = (id, empresa, mes, casilla, ts) => cbEnvioValido(id, { empresa, mes, casilla, nombre:id+".xlsx", tam:10, partes:1, ts });
+  const g = cbAgrupar([mk("aaaaaa", "BOUTI", "2026-10", "estStg", 1), mk("bbbbbb", "PETTY", "2026-11", "estBanistmo", 1),
+    mk("cccccc", "PETTY", "2026-11", "estStg", 1), mk("dddddd", "PETTY", "2026-11", "estStg", 9)]);
+  eq(g.map(x => x.empresa + " " + x.mes).join(), "PETTY 2026-11,BOUTI 2026-10", "el mes más reciente arriba");
+  eq(g[0].envios.map(e => e.id + (e.repetida ? "*" : "")).join(), "bbbbbb,dddddd,cccccc*", "estados en el orden de las casillas; el viejo, marcado");
+});
+test("conciliación bancaria: la casilla que se propone sale del contenido del archivo", () => {
+  eq(cbCasillaSugerida([["Fecha", "Descripción", "Débitos(-)", "Créditos(+)", "Balance"], ["01/11/2026", "x", 0, 5, 5]]), "estStg");
+  eq(cbCasillaSugerida([["nada"]]), "");
+  eq(CB_CASILLAS.indexOf("estStgSuper") !== -1, true, "las cuentas adicionales también se pueden mandar");
+});
+
 /* --- resumen --- */
 asincronas.then(() => {
   console.log("\n" + "=".repeat(52));
