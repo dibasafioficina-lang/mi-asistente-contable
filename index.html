@@ -616,7 +616,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.01";
+var APP_VERSION = "2026.12.01b";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -5644,6 +5644,7 @@ function paso3(diarioBanistmo, diarioStg, estBanistmo, estStg, diarioBancoGenera
       }
       hallazgos.push({
         fecha:f.fecha, banco:cfg.nombre, monto:f.monto, clase:"diff",
+        concepto: desc,
         texto: cfg.nombre + " " + f.fecha + ": B/ " + fmt(f.monto) + " en el estado de cuenta no aparece registrado en el diario contable — " + desc,
         fuente: "Estado de cuenta " + cfg.nombre + " (fila " + f.fila + ") / Diario " + cfg.nombre
       });
@@ -10837,7 +10838,8 @@ function cbCargarEnConciliador(envios){
   return sig().then(function(){
     m.cargando = false;
     if(fallas.length) avisar("No se cargaron:\n\n· "+fallas.join("\n· ")+(hechos.length ? "\n\nSí se cargaron: "+hechos.join(", ")+"." : ""));
-    if(hechos.length){ STATE.results = null; STATE.view = "modulo1"; render(); } else cbRedibujar();
+    // La empresa viaja al panel de Monday del conciliador: es la misma conciliación.
+    if(hechos.length){ STATE.results = null; STATE.conciliacionEmpresa = lista[0].empresa; STATE.view = "modulo1"; render(); } else cbRedibujar();
   });
 }
 function cbQuitar(e){
@@ -10957,6 +10959,305 @@ function renderModulo3(){
   app.querySelectorAll(".cb-cargar-todo").forEach(function(b){
     b.onclick = function(){ var g = grupos[parseInt(b.getAttribute("data-g"),10)]; if(g) cbCargarEnConciliador(g.envios); };
   });
+}
+
+/* ---- Alertas a Monday: lo que el banco movió y el CONIX no registró ----
+   Pedido de Diba (1-dic-2026): el equipo manda los estados de cuenta (Módulo 3), ella concilia en el Módulo 1
+   y cada movimiento del estado de cuenta que NO está en el diario del banco (Paso 3, «no aparece registrado en
+   el diario») le llega como tarea en Monday a quien concilia ese banco. Lo decidido con ella:
+
+   - Va como SUBELEMENTO de la tarea «Conciliación <banco>» de esa empresa y mes, asignado al Responsable de
+     esa tarea, en PENDIENTE: se tacha uno por uno al registrarlo.
+   - Si no está el grupo del mes o la tarea, se crean, con el responsable de la misma tarea del mes anterior.
+   - Solo «banco sin registrar». Lo que el Paso 3 marca «sin confirmar» (primeros días del mes) no va: puede ser
+     tránsito del mes anterior.
+
+   La página llama al conector de Monday DE QUIEN LA USA (permiso `mcp`): sin conector, o fuera de claude.ai,
+   el panel lo dice y no hace nada. Primero se PREPARA (solo lecturas: tableros, usuarios, tareas del tablero)
+   y se muestra a quién le llega cada cosa; recién con el segundo clic se escribe. Lo ya mandado queda anotado
+   en `alertas/<empresa>-<mes>` y no se repite si se vuelve a conciliar. */
+var MD_SERVER = "monday.com";
+var MD_WORKSPACE = 6644746;   // «OFICINA», donde está un tablero por empresa
+var MD_BANCOS = ["Banistmo","STG","Banco General"].concat(CUENTAS_EXTRA.map(function(c){ return c.banco; }));
+function mdNorm(s){ return normTxt(s).replace(/[^A-Z0-9 ]/g, " ").replace(/\s+/g, " ").trim(); }
+// Los movimientos del Paso 3 que el diario no tiene → [{banco, fecha, monto, desc, clave}].
+function mdAlertas(paso3){
+  if(!Array.isArray(paso3)) return [];
+  return paso3.filter(function(h){
+    return h && h.clase==="diff" && /no aparece registrado en el diario/.test(h.texto||"") && MD_BANCOS.indexOf(h.banco)!==-1;
+  }).map(function(h){
+    var desc = h.concepto || String(h.texto||"").split(" — ").slice(1).join(" — ");
+    var a = { banco:h.banco, fecha:String(h.fecha||""), monto:Number(h.monto)||0, desc:String(desc||"").trim(), fuente:h.fuente||"" };
+    a.clave = mdClave(a);
+    return a;
+  });
+}
+function mdClave(a){ return [a.banco, a.fecha, (Number(a.monto)||0).toFixed(2), mdNorm(a.desc).slice(0, 60)].join("|"); }
+function mdTituloMes(mes){ var t = cbMesTexto(mes); return t ? t.toUpperCase() : ""; }
+function mdGrupoDelMes(groups, mes){
+  var t = mdNorm(mdTituloMes(mes));
+  var gs = (groups||[]).filter(function(g){ return g && mdNorm(g.title)===t; });
+  return gs.length===1 ? gs[0] : null;
+}
+// ¿Esta tarea es la conciliación de este banco? Los nombres reales: «Conciliacion STG corriente»,
+// «Conciliacion STG corriente (super)», «Conciliacion STG corriente bordados», «Conciliacion banco general»,
+// «Conciliacion banistmo». «Verificacion y Conciliacion del PAC» no es de ningún banco.
+function mdEsTareaDe(nombre, banco){
+  var n = " "+mdNorm(nombre)+" ";
+  if(!/ CONCILIACION /.test(n)) return false;
+  var stg = / (STG|ST GEORGE|ST GEORGES|GEORGE|GEORGES) /.test(n), sup = / SUPER /.test(n), bor = / BORDADOS? /.test(n);
+  if(banco==="Banistmo") return / BANISTMO /.test(n);
+  if(banco==="Banco General") return / BANCO GENERAL /.test(n);
+  if(banco==="STG") return stg && !sup && !bor;
+  if(banco==="STG Super") return sup;
+  if(banco==="STG Bordados") return bor;
+  return false;
+}
+// La tarea de ese banco en esa lista: una sola, o nada (con dos no se elige).
+function mdTareaDe(items, banco){
+  var xs = (items||[]).filter(function(it){ return it && mdEsTareaDe(it.name, banco); });
+  return xs.length===1 ? xs[0] : null;
+}
+// El tablero de la empresa: el de nombre igual; si no, el que tiene todas sus palabras dentro del nombre
+// de la empresa y más palabras («SHOPPING CENTER BUILDING» → SHOPPING; «SHOPPING MARKET» → SHOPPING MARKET).
+// Con dos iguales (hay tableros repetidos) no se elige: lo elige la persona.
+function mdTableroDe(boards, empresa){
+  var e = mdNorm(empresa), ew = e.split(" ");
+  var bs = (boards||[]).filter(function(b){ return b && !/^(SUBELEMENTOS|SUBITEMS) (DE|OF) /.test(mdNorm(b.name)); });
+  var iguales = bs.filter(function(b){ return mdNorm(b.name)===e; });
+  if(iguales.length) return iguales.length===1 ? iguales[0] : null;
+  var cand = bs.filter(function(b){ var w = mdNorm(b.name).split(" "); return w[0] && w.every(function(x){ return ew.indexOf(x)!==-1; }); });
+  if(!cand.length) return null;
+  var max = Math.max.apply(null, cand.map(function(b){ return mdNorm(b.name).split(" ").length; }));
+  var top = cand.filter(function(b){ return mdNorm(b.name).split(" ").length===max; });
+  return top.length===1 ? top[0] : null;
+}
+function mdTablerosElegibles(boards){
+  return (boards||[]).filter(function(b){ return b && b.id && !/^(SUBELEMENTOS|SUBITEMS) (DE|OF) /.test(mdNorm(b.name)); });
+}
+// La lista de usuarios llega como texto («ID: 61357769\n  Name: IRIS TORRES»).
+function mdUsuarios(texto){
+  var out = [], re = /ID:\s*(\d+)\s*\n\s*Name:\s*([^\n]+)/g, m;
+  while((m = re.exec(String(texto||"")))) out.push({ id:Number(m[1]), nombre:m[2].trim() });
+  return out;
+}
+// La columna Responsable llega como texto: «IRIS TORRES» (o varios separados por coma; se toma el primero).
+function mdPersona(usuarios, texto){
+  var n = mdNorm(String(texto||"").split(",")[0]);
+  if(!n) return null;
+  var xs = (usuarios||[]).filter(function(u){ return mdNorm(u.nombre)===n; });
+  return xs.length===1 ? xs[0] : null;
+}
+// Las columnas de un tablero (o de sus subelementos) por TIPO: los ids cambian de un tablero a otro.
+function mdColumnas(cols){
+  var r = { personas:null, estado:null, pendiente:null, texto:null };
+  (cols||[]).forEach(function(c){
+    if(!c) return;
+    if(c.type==="people" && !r.personas) r.personas = c.id;
+    if(c.type==="text" && !r.texto) r.texto = c.id;
+    if(c.type==="status" && !r.estado){
+      var lab = ((c.settings && c.settings.labels) || []).filter(function(l){ return l && !l.is_deactivated && mdNorm(l.label)==="PENDIENTE"; })[0];
+      if(lab){ r.estado = c.id; r.pendiente = lab.label; }
+    }
+  });
+  return r;
+}
+function mdNombreSub(a){
+  var f = /^\d{4}-\d{2}-\d{2}$/.test(a.fecha) ? cbFechaHora(new Date(a.fecha+"T12:00:00").getTime()).replace(/ \d\d:\d\d$/, "") : a.fecha;
+  return (f+" · B/ "+fmt(a.monto)+" · "+(a.desc||"sin descripción")).slice(0, 255);
+}
+function mdValoresSub(cols, persona, a){
+  var v = {};
+  if(cols.personas && persona) v[cols.personas] = { personsAndTeams:[{ id:persona.id, kind:"person" }] };
+  if(cols.estado) v[cols.estado] = { label:cols.pendiente };
+  if(cols.texto) v[cols.texto] = ("Sin registrar en el CONIX — "+a.banco+" "+a.fecha+" B/ "+fmt(a.monto)+". "+(a.fuente||"")).slice(0, 2000);
+  return v;
+}
+function mdIdAlertas(empresa, mes){ return (mdNorm(empresa).replace(/ /g, "-") || "x").slice(0, 60)+"-"+mes; }
+
+// Plan → qué se va a crear, sin escribir nada. Todo lo de Monday es dato de afuera: se valida la forma.
+function mdPlan(alertas, ctx){
+  var bancos = {};
+  alertas.forEach(function(a){ (bancos[a.banco] = bancos[a.banco] || []).push(a); });
+  var grupo = mdGrupoDelMes(ctx.groups, ctx.mes);
+  var delMes = grupo ? ctx.items.filter(function(it){ return it.group && it.group.id===grupo.id; }) : [];
+  return Object.keys(bancos).map(function(banco){
+    var nuevas = bancos[banco].filter(function(a){ return ctx.enviadas.indexOf(a.clave)===-1; });
+    var tarea = mdTareaDe(delMes, banco), modelo = null;
+    if(!tarea){
+      // La misma tarea en otro mes: la más reciente da el nombre y el responsable.
+      var otras = ctx.items.filter(function(it){ return mdEsTareaDe(it.name, banco); })
+        .sort(function(x, y){ return String(y.created_at||"")<String(x.created_at||"") ? -1 : 1; });
+      modelo = otras[0] || null;
+    }
+    var resp = tarea ? (tarea.column_values||{})[ctx.colsTablero.personas] : modelo ? (modelo.column_values||{})[ctx.colsTablero.personas] : "";
+    return { banco:banco, alertas:bancos[banco], nuevas:nuevas, tarea:tarea, crear:!tarea,
+             nombreTarea: tarea ? tarea.name : modelo ? modelo.name : "Conciliacion "+banco,
+             responsableTexto: resp||"", persona: mdPersona(ctx.usuarios, resp) };
+  });
+}
+
+var MD = { mcp:null, listo:false, estado:"", error:"", ctx:null, plan:null, boards:null, boardId:"", empresa:"", enviando:false, hecho:"" };
+function mdErrorTexto(e){
+  var c = e && e.code;
+  if(c==="server_not_connected" || c==="server_not_found") return "No tenés Monday conectado en claude.ai (Configuración → Conectores).";
+  if(c==="needs_reauth") return "Hay que volver a conectar Monday en claude.ai (Configuración → Conectores).";
+  if(c==="not_in_manifest" || c==="approval_required" || c==="consent_required") return "Monday no está permitido para esta página: aceptá el permiso cuando lo pida.";
+  if(c==="blocked_by_policy") return "La organización bloquea esta herramienta de Monday.";
+  if(c==="server_unavailable") return "Monday no respondió. Probá de nuevo en un momento.";
+  if(c==="tool_error") return "Monday rechazó la operación: "+String(e.message||"").slice(0, 200);
+  return "No se pudo hablar con Monday"+(c ? " ("+c+")" : "")+".";
+}
+function mdLlamar(tool, input){
+  return MD.mcp.callTool(MD_SERVER, tool, input, { cache:false }).then(function(r){ return r ? r.payload : null; });
+}
+function mdIniciar(){
+  if(MD.iniciado) return; MD.iniciado = true;
+  var c = typeof window!=="undefined" ? window.claude : null;
+  if(!c || typeof c.use!=="function"){ MD.estado = "sin"; return; }
+  c.use("mcp").then(function(mcp){ MD.mcp = mcp; MD.estado = mcp ? "listo" : "sin"; mdRedibujar(); }, function(){ MD.estado = "sin"; mdRedibujar(); });
+}
+function mdRedibujar(){ if(STATE.view==="modulo1" && STATE.results) renderResultados(); }
+function mdEnviadas(id){
+  return claude.use("db").then(function(db){
+    if(!db) return [];
+    return db.doc("alertas/"+id).get().then(function(d){
+      var x = d && d.exists ? d.data() : null;
+      return x && Array.isArray(x.enviadas) ? x.enviadas.filter(function(s){ return typeof s==="string"; }) : [];
+    });
+  });
+}
+function mdAnotar(id, empresa, mes, enviadas){
+  return claude.use("db").then(function(db){
+    if(db) return db.doc("alertas/"+id).set({ empresa:empresa, mes:mes, enviadas:enviadas.slice(-2000), ts:Date.now() });
+  });
+}
+// Paso 1 (solo lecturas): tablero, columnas, tareas del tablero, usuarios y lo ya enviado.
+function mdPreparar(){
+  var alertas = mdAlertas(STATE.results && STATE.results.paso3), mes = MES_TRABAJO, empresa = cbEmpresa(MD.empresa);
+  MD.error = ""; MD.hecho = ""; MD.plan = null;
+  if(!alertas.length){ MD.error = "El Paso 3 no tiene movimientos sin registrar."; mdRedibujar(); return Promise.resolve(); }
+  if(!cbMesValido(mes)){ MD.error = "No se pudo saber de qué mes es la conciliación."; mdRedibujar(); return Promise.resolve(); }
+  if(!empresa){ MD.error = "Escribí de qué empresa es esta conciliación."; mdRedibujar(); return Promise.resolve(); }
+  MD.enviando = true; mdRedibujar();
+  var ctx = { mes:mes, empresa:empresa };
+  var tableros = MD.boards ? Promise.resolve(MD.boards) : mdLlamar("workspace_info", { workspace_id:MD_WORKSPACE }).then(function(p){
+    var bs = p && p.data && p.data.root_items && p.data.root_items.boards;
+    MD.boards = mdTablerosElegibles(Array.isArray(bs) ? bs : []);
+    return MD.boards;
+  });
+  return tableros.then(function(bs){
+    if(!MD.boardId){ var b = mdTableroDe(bs, empresa); if(b) MD.boardId = String(b.id); }
+    if(!MD.boardId){ throw { propio:"No encontré un solo tablero de Monday para «"+empresa+"». Elegilo en la lista." }; }
+    ctx.boardId = MD.boardId;
+    return mdLlamar("get_board_info", { boardId:Number(MD.boardId), filters:{ columns:{ only:true } } });
+  }).then(function(p){
+    var b = p && p.board;
+    if(!b || !Array.isArray(b.columns)) throw { propio:"Monday no devolvió la estructura del tablero." };
+    ctx.groups = b.groups || []; ctx.colsTablero = mdColumnas(b.columns); ctx.colsSub = mdColumnas(b.subItemColumns || []);
+    ctx.boardNombre = b.name;
+    return mdLlamar("get_board_items_page", { boardId:Number(MD.boardId), includeColumns:true,
+      columnIds: ctx.colsTablero.personas ? [ctx.colsTablero.personas] : [], limit:2000 });
+  }).then(function(p){
+    ctx.items = (p && Array.isArray(p.items) ? p.items : []).filter(function(it){ return it && it.id && typeof it.name==="string"; });
+    return mdLlamar("list_users_and_teams", {});
+  }).then(function(p){
+    ctx.usuarios = mdUsuarios(p && (p.data || p));
+    return mdEnviadas(mdIdAlertas(empresa, mes)).catch(function(){ return []; });
+  }).then(function(env){
+    ctx.enviadas = env;
+    MD.ctx = ctx; MD.plan = mdPlan(alertas, ctx);
+  }).catch(function(e){ MD.error = e && e.propio ? e.propio : mdErrorTexto(e); })
+    .then(function(){ MD.enviando = false; mdRedibujar(); });
+}
+// Paso 2 (escribe): grupo del mes si falta, tarea si falta, y un subelemento por movimiento nuevo.
+function mdEnviar(){
+  var ctx = MD.ctx, plan = MD.plan; if(!ctx || !plan) return Promise.resolve();
+  var id = mdIdAlertas(ctx.empresa, ctx.mes), enviadas = ctx.enviadas.slice(), creadas = 0;
+  MD.enviando = true; MD.error = ""; mdRedibujar();
+  var grupo = mdGrupoDelMes(ctx.groups, ctx.mes);
+  var paso = grupo ? Promise.resolve(grupo) : mdLlamar("create_group", { boardId:String(ctx.boardId), groupName:mdTituloMes(ctx.mes) })
+    .then(function(){ return mdLlamar("get_board_info", { boardId:Number(ctx.boardId), filters:{ columns:{ only:true } } }); })
+    .then(function(p){ var g = mdGrupoDelMes(p && p.board && p.board.groups, ctx.mes); if(!g) throw { propio:"Se creó el grupo del mes pero no lo encuentro." }; return g; });
+  return paso.then(function(g){
+    var i = 0;
+    function siguienteBanco(){
+      if(i>=plan.length) return Promise.resolve();
+      var pb = plan[i++];
+      if(!pb.nuevas.length) return siguienteBanco();
+      var tarea = pb.tarea ? Promise.resolve(pb.tarea) : (function(){
+        var v = {};
+        if(ctx.colsTablero.personas && pb.persona) v[ctx.colsTablero.personas] = { personsAndTeams:[{ id:pb.persona.id, kind:"person" }] };
+        if(ctx.colsTablero.estado) v[ctx.colsTablero.estado] = { label:ctx.colsTablero.pendiente };
+        return mdLlamar("create_item", { boardId:Number(ctx.boardId), groupId:g.id, name:pb.nombreTarea, columnValues:JSON.stringify(v) })
+          .then(function(){ return mdLlamar("get_board_items_page", { boardId:Number(ctx.boardId), limit:500,
+            filters:[{ columnId:"group", operator:"any_of", compareValue:[g.id] }] }); })
+          .then(function(p){
+            var t = mdTareaDe((p && p.items) || [], pb.banco);
+            if(!t) throw { propio:"Se creó la tarea «"+pb.nombreTarea+"» pero no la encuentro para colgarle las partidas." };
+            return t;
+          });
+      })();
+      return tarea.then(function(t){
+        var j = 0;
+        function siguiente(){
+          if(j>=pb.nuevas.length) return Promise.resolve();
+          var a = pb.nuevas[j++];
+          return mdLlamar("create_item", { boardId:Number(ctx.boardId), parentItemId:Number(t.id), name:mdNombreSub(a),
+            columnValues:JSON.stringify(mdValoresSub(ctx.colsSub, pb.persona, a)) })
+            .then(function(){ creadas++; enviadas.push(a.clave); return mdAnotar(id, ctx.empresa, ctx.mes, enviadas).catch(function(){}); })
+            .then(siguiente);
+        }
+        return siguiente();
+      }).then(siguienteBanco);
+    }
+    return siguienteBanco();
+  }).then(function(){
+    MD.hecho = creadas ? "Listo: "+creadas+" tarea"+(creadas===1?"":"s")+" nueva"+(creadas===1?"":"s")+" en Monday ("+ctx.boardNombre+", "+mdTituloMes(ctx.mes)+")." : "No había nada nuevo para mandar.";
+    MD.plan = null; MD.ctx = null;
+  }, function(e){
+    // Una escritura que falla puede haberse hecho igual: lo ya anotado no se repite, y se vuelve a preparar.
+    MD.error = (e && e.propio ? e.propio : mdErrorTexto(e)) + (creadas ? " Alcanzaron a crearse "+creadas+"; volvé a preparar antes de reintentar." : "");
+    MD.plan = null; MD.ctx = null;
+  }).then(function(){ MD.enviando = false; mdRedibujar(); });
+}
+function mdPanelHtml(){
+  var alertas = mdAlertas(STATE.results && STATE.results.paso3);
+  if(!alertas.length) return "";
+  mdIniciar();
+  if(!MD.empresa && STATE.conciliacionEmpresa) MD.empresa = STATE.conciliacionEmpresa;
+  var h = '<div class="stage" id="mdPanel"><h3><span class="tag">MONDAY</span> Avisar lo que no está registrado</h3>' +
+    '<p class="desc">'+alertas.length+' movimiento(s) del estado de cuenta no están en el diario del CONIX. Cada uno se manda como subelemento de la tarea «Conciliación &lt;banco&gt;» del mes, asignado a su responsable.</p>';
+  if(MD.estado==="sin") return h + '<div class="empty-skip">Solo funciona dentro de claude.ai, con Monday conectado a tu cuenta.</div></div>';
+  if(MD.error) h += '<div class="pp-error">'+esc(MD.error)+'</div>';
+  if(MD.hecho) h += '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(MD.hecho)+'</div>';
+  var opts = (MD.boards||[]).map(function(b){ return '<option value="'+esc(b.id)+'"'+(String(b.id)===MD.boardId?' selected':'')+'>'+esc(b.name)+'</option>'; }).join("");
+  h += '<div class="pp-filtros"><input class="cg-inp" id="mdEmpresa" placeholder="Empresa (ej. PETTY SHOP)" value="'+esc(MD.empresa)+'">' +
+    (MD.boards ? '<select class="cg-inp" id="mdTablero"><option value="">— Tablero de Monday —</option>'+opts+'</select>' : '') +
+    '<span class="cg-note" style="align-self:center">Mes: <b>'+esc(cbMesTexto(MES_TRABAJO)||"?")+'</b></span>' +
+    '<button class="btn-export" id="mdPreparar"'+(MD.enviando?' disabled':'')+'>'+(MD.enviando && !MD.plan ? 'Preparando…' : 'Preparar')+'</button></div>';
+  if(MD.plan){
+    var total = 0;
+    h += '<div style="overflow-x:auto"><table class="cg-table" style="width:100%"><tbody>' + MD.plan.map(function(pb){
+      total += pb.nuevas.length;
+      return '<tr><td><b>'+esc(pb.banco)+'</b> → '+esc(pb.nombreTarea)+(pb.crear?' <span class="cg-note">(se crea)</span>':'')+
+        '<div class="cg-note">'+(pb.persona ? 'Responsable: '+esc(pb.persona.nombre) : '⚠ Sin responsable'+(pb.responsableTexto?' («'+esc(pb.responsableTexto)+'» no es un usuario de Monday)':'')+': las partidas van sin asignar')+'</div></td>' +
+        '<td style="text-align:right;white-space:nowrap">'+pb.nuevas.length+' nueva(s)'+(pb.alertas.length>pb.nuevas.length?'<div class="cg-note">'+(pb.alertas.length-pb.nuevas.length)+' ya enviada(s)</div>':'')+'</td></tr>';
+    }).join("") + '</tbody></table></div>' +
+      (mdGrupoDelMes(MD.ctx.groups, MD.ctx.mes) ? '' : '<p class="cg-note">El tablero no tiene el grupo «'+esc(mdTituloMes(MD.ctx.mes))+'»: se crea.</p>') +
+      '<div class="pp-filtros"><button class="btn-run" id="mdEnviar"'+(MD.enviando||!total?' disabled':'')+'>'+(MD.enviando?'Creando…':'Crear '+total+' tarea(s) en '+esc(MD.ctx.boardNombre))+'</button></div>';
+  }
+  return h + '</div>';
+}
+function mdBind(){
+  var e = document.getElementById("mdEmpresa");
+  if(e) e.addEventListener("change", function(){ MD.empresa = cbEmpresa(e.value); MD.boardId = ""; MD.plan = null; });
+  var t = document.getElementById("mdTablero");
+  if(t) t.addEventListener("change", function(){ MD.boardId = t.value; MD.plan = null; mdRedibujar(); });
+  var p = document.getElementById("mdPreparar");
+  if(p) p.onclick = function(){ var el = document.getElementById("mdEmpresa"); if(el) MD.empresa = cbEmpresa(el.value); mdPreparar(); };
+  var s = document.getElementById("mdEnviar");
+  if(s) s.onclick = function(){ mdEnviar(); };
 }
 
 function render(){
@@ -11439,6 +11740,7 @@ function renderResultados(){
     }
     html += '</div></div>';
   });
+  html += mdPanelHtml();       // lo que el CONIX no registró → tareas en Monday (Diba, 1-dic-2026)
   html += pieModulo1Html();   // trazabilidad: con qué archivos y con qué versión salió esto
   area.innerHTML = html;
 
@@ -11457,6 +11759,7 @@ function renderResultados(){
   if(cajaLista) bindCajaInputs(); // campos editables del cierre de Caja General (saldo inicial / sistema)
   bindPrintCG();                  // boton "Imprimir" propio del reporte de Caja General
   bindSaldoIniDetalle(); // Paso 0: detalle editable del saldo inicial (manual o por Excel)
+  mdBind();
 }
 
 /* ---- Trazabilidad de los reportes del Módulo 1 ----

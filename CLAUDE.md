@@ -90,6 +90,16 @@ Pedido de Diba (1-dic-2026): el equipo entra a la página con su cuenta de Claud
 - **Quién puede mandar**: escribir en la base exige nivel **Colaborador** (`interact`) dentro de la organización de Diba en claude.ai, o **Editor** invitado por correo si es de afuera (y un Editor también puede publicar versiones de la página). Alguien de afuera con acceso de solo lectura ve la página pero no puede enviar: el error lo dice («pedí acceso de colaborador»).
 - Como página suelta no hay base: el módulo lo dice y manda a subir los archivos directo en el Módulo 1.
 
+**Alertas a Monday** (`md*`, pedido de Diba, 1-dic-2026): el equipo manda los estados por el buzón, Diba concilia en el Módulo 1 y lo que el banco movió y el CONIX no registró le llega a cada responsable como tarea en Monday.
+
+- **Qué se manda**: solo los hallazgos rojos del Paso 3 «no aparece registrado en el diario» (`mdAlertas`; el hallazgo lleva `concepto` con la descripción del banco). Los «sin confirmar» de los primeros días no van: pueden ser tránsito del mes anterior.
+- **Dónde**: tablero de la empresa en el espacio «OFICINA» (`MD_WORKSPACE`), grupo del mes («NOVIEMBRE 2026»), tarea «Conciliación <banco>» (`mdEsTareaDe`: «Conciliacion STG corriente», «… (super)», «… bordados», «Conciliacion banco general», «Conciliacion banistmo»). Cada movimiento es un **subelemento** en PENDIENTE, asignado al **Responsable** de esa tarea (decidido con Diba).
+- **Si falta el grupo o la tarea, se crean**: la tarea con el nombre y el responsable de la misma tarea del mes más reciente.
+- **El tablero** se propone por el nombre de la empresa (`mdTableroDe`: igual, o el de más palabras contenidas — «SHOPPING CENTER BUILDING» → SHOPPING); con tableros repetidos (GRAPHIC, TUBER FRUIT, Malabar) se elige en la lista. La empresa viene del buzón al cargar («Cargar todos en el conciliador»).
+- **Dos clics**: «Preparar» solo lee (tableros, columnas, tareas, usuarios) y muestra a quién le llega cada cosa; «Crear N tareas» escribe. Las columnas se buscan **por tipo** (people/status con PENDIENTE/text): los ids cambian de un tablero a otro (`texto__1` / `observaciones__1`). El responsable llega como texto y se cruza con `list_users_and_teams` por nombre exacto; sin cruce, la partida va sin asignar y se avisa.
+- **No se repite**: lo mandado queda en `alertas/<EMPRESA>-<AAAA-MM>` `{empresa, mes, enviadas:[clave], ts}` (clave = banco|fecha|monto|descripción) y se anota después de cada subelemento creado. No entra al respaldo de Supabase: el registro vivo es Monday.
+- **Conector**: la página llama al Monday **de quien la usa** (permiso `mcp`, servidor `monday.com`). Al republicar, sumar a las capacidades `mcp: {servers: [{server: "monday.com", tools: ["workspace_info", "get_board_info", "get_board_items_page", "list_users_and_teams", "create_group", "create_item"]}]}`. Sin Monday conectado, o fuera de claude.ai, el panel lo dice y no hace nada.
+
 ### Módulo 4 — Plantilla de pagos STG
 
 Solo aplica a **St. Georges Bank**: el archivo `.txt` es el que se sube a la banca en línea de St. Georges (decidido con Diba, 16-nov-2026). Por eso el nombre del módulo lleva «STG».

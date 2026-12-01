@@ -7558,6 +7558,70 @@ test("conciliación bancaria: la casilla que se propone sale del contenido del a
   eq(CB_CASILLAS.indexOf("estStgSuper") !== -1, true, "las cuentas adicionales también se pueden mandar");
 });
 
+
+/* --- Alertas a Monday (Diba, 1-dic-2026): lo que el banco movió y el CONIX no registró, como subelemento de
+   la tarea «Conciliación <banco>» del mes, asignado a su responsable. Nombres tomados de los tableros reales. */
+test("monday: solo los movimientos del estado que el diario no tiene, con su descripción", () => {
+  const p3 = [
+    { clase:"diff", banco:"STG", fecha:"2026-11-12", monto:184.26, concepto:"Dec De Ah Mal Enviado", texto:"STG 2026-11-12: B/ 184.26 en el estado de cuenta no aparece registrado en el diario contable — Dec De Ah Mal Enviado" },
+    { clase:"diff", banco:"Banistmo", fecha:"2026-11-03", monto:50, texto:"Banistmo 2026-11-03: B/ 50.00 en el estado de cuenta no aparece registrado en el diario contable — Cargo X" },
+    { clase:"sin_confirmar", banco:"STG", fecha:"2026-11-02", monto:9, texto:"... no aparece registrado en el diario ..." },
+    { clase:"diff", banco:"STG", fecha:"2026-11-05", monto:7, texto:"STG: asiento pendiente por compensar en banco" }
+  ];
+  const a = mdAlertas(p3);
+  eq(a.map(x => x.banco + ":" + x.desc).join(), "STG:Dec De Ah Mal Enviado,Banistmo:Cargo X");
+  eq(a[0].clave === mdClave({ banco:"STG", fecha:"2026-11-12", monto:184.26, desc:"dec de ah mal enviado" }), true, "la clave no depende de mayúsculas");
+});
+test("monday: la tarea de cada banco por su nombre real, y con dos no se elige", () => {
+  const its = ["Conciliacion STG corriente", "Conciliacion STG corriente (super)", "Conciliacion STG corriente bordados",
+    "Conciliacion banco general", "Conciliacion banistmo", "Verificacion y Conciliacion del PAC  con la venta"].map((name, i) => ({ id:String(i), name }));
+  eq(mdTareaDe(its, "STG").name, "Conciliacion STG corriente");
+  eq(mdTareaDe(its, "STG Super").name, "Conciliacion STG corriente (super)");
+  eq(mdTareaDe(its, "STG Bordados").name, "Conciliacion STG corriente bordados");
+  eq(mdTareaDe(its, "Banco General").name, "Conciliacion banco general");
+  eq(mdTareaDe(its, "Banistmo").name, "Conciliacion banistmo");
+  eq(mdTareaDe(its.concat([{ id:"9", name:"Conciliación Banistmo (2)" }]), "Banistmo"), null, "dos candidatas: no se adivina");
+});
+test("monday: el tablero de la empresa, el grupo del mes y el responsable", () => {
+  const bs = [{ id:"1", name:"SHOPPING" }, { id:"2", name:"SHOPPING MARKET" }, { id:"3", name:"Subelementos de SHOPPING" },
+    { id:"4", name:"PETTY" }, { id:"5", name:"GRAPHIC" }, { id:"6", name:"GRAPHIC" }, { id:"7", name:"BLVD" }];
+  eq(mdTableroDe(bs, "SHOPPING CENTER BUILDING").id, "1");
+  eq(mdTableroDe(bs, "SHOPPING MARKET").id, "2");
+  eq(mdTableroDe(bs, "PETTY SHOP").id, "4");
+  eq(mdTableroDe(bs, "BLVD QUINTA AVENIDA").id, "7");
+  eq(mdTableroDe(bs, "GRAPHIC"), null, "tablero repetido: lo elige la persona");
+  eq(mdGrupoDelMes([{ id:"g1", title:"OCTUBRE 2026" }, { id:"g2", title:"Noviembre 2026" }], "2026-11").id, "g2");
+  eq(mdGrupoDelMes([{ id:"g1", title:"OCTUBRE 2026" }], "2026-11"), null);
+  const us = mdUsuarios("Users:\n  ID: 61357769\n  Name: IRIS TORRES\n  Email: x\n\n  ID: 61357770\n  Name: Arelys Saldaña\n");
+  eq(mdPersona(us, "Arelys Saldana").id, 61357770);
+  eq(mdPersona(us, "IRIS TORRES, Arelys Saldaña").id, 61357769);
+  eq(mdPersona(us, "recepcion@x.com"), null);
+});
+test("monday: columnas por tipo y el subelemento listo para crear", () => {
+  const cols = mdColumnas([{ id:"name", type:"name" }, { id:"responsable__1", type:"people" },
+    { id:"status__1", type:"status", settings:{ labels:[{ label:"TERMINADO" }, { label:"PENDIENTE" }] } }, { id:"observaciones__1", type:"text" }]);
+  eq([cols.personas, cols.estado, cols.pendiente, cols.texto].join(), "responsable__1,status__1,PENDIENTE,observaciones__1");
+  const a = { banco:"STG", fecha:"2026-11-12", monto:184.26, desc:"Dec De Ah Mal Enviado", fuente:"Estado de cuenta STG (fila 40)" };
+  eq(mdNombreSub(a), "12-nov-2026 · B/ 184.26 · Dec De Ah Mal Enviado");
+  const v = mdValoresSub(cols, { id:61357769 }, a);
+  eq(JSON.stringify(v.responsable__1), '{"personsAndTeams":[{"id":61357769,"kind":"person"}]}');
+  eq(v.status__1.label, "PENDIENTE");
+  eq(JSON.stringify(mdValoresSub(mdColumnas([]), null, a)), "{}", "sin columnas conocidas no se inventa ninguna");
+});
+test("monday: el plan reparte por banco, salta lo ya enviado y propone crear la tarea que falta", () => {
+  const ctx = { mes:"2026-11", groups:[{ id:"g10", title:"OCTUBRE 2026" }, { id:"g11", title:"NOVIEMBRE 2026" }],
+    colsTablero:{ personas:"project_owner" }, usuarios:[{ id:1, nombre:"SUGEILY" }, { id:2, nombre:"IRIS TORRES" }],
+    items:[ { id:"a", name:"Conciliacion STG corriente", group:{ id:"g11" }, column_values:{ project_owner:"SUGEILY" }, created_at:"2026-12-01" },
+            { id:"b", name:"Conciliacion Banistmo", group:{ id:"g10" }, column_values:{ project_owner:"IRIS TORRES" }, created_at:"2026-11-11" } ] };
+  const al = [{ banco:"STG", fecha:"2026-11-12", monto:1, desc:"x" }, { banco:"STG", fecha:"2026-11-13", monto:2, desc:"y" },
+    { banco:"Banistmo", fecha:"2026-11-14", monto:3, desc:"z" }].map(a => Object.assign(a, { clave:mdClave(a) }));
+  ctx.enviadas = [al[0].clave];
+  const plan = mdPlan(al, ctx);
+  const stg = plan.find(p => p.banco === "STG"), ban = plan.find(p => p.banco === "Banistmo");
+  eq([stg.tarea.id, stg.nuevas.length, stg.persona.nombre].join(), "a,1,SUGEILY");
+  eq([ban.crear, ban.nombreTarea, ban.persona.nombre].join(), "true,Conciliacion Banistmo,IRIS TORRES", "la de noviembre falta: se crea con el responsable de octubre");
+});
+
 /* --- resumen --- */
 asincronas.then(() => {
   console.log("\n" + "=".repeat(52));
