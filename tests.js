@@ -7622,6 +7622,20 @@ test("monday: el plan reparte por banco, salta lo ya enviado y propone crear la 
   eq([ban.crear, ban.nombreTarea, ban.persona.nombre].join(), "true,Conciliacion Banistmo,IRIS TORRES", "la de noviembre falta: se crea con el responsable de octubre");
 });
 
+test("monday: la planilla va a «Registro de planillas» de su quincena, con su resumen", () => {
+  eq(mdEsTareaPlanilla("Registro de planillas 2da quincena (salario - retenc. prestaciones)", 2), true);
+  eq(mdEsTareaPlanilla("Registro de planillas 1ra quincena (salario - retenc. prestaciones)", 2), false);
+  eq(mdEsTareaPlanilla("Registro de planillas 1ra quincena (salario - retenc. prestaciones)", 1), true);
+  eq(mdEsTareaPlanilla("Registro de recibos de prestamo/adelanto a empleado 2da qq", 2), false);
+  eq(mdEsTareaPlanilla("Planilla 2da quincena", 2), false, "la de armar la planilla no es la de registrarla");
+  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), [], rpColabEj(), []);
+  eq(mdMesPlanilla(R), "2026-10", "la planilla de noviembre va al ciclo de OCTUBRE");
+  eq(mdMesPlanilla({ anio:2027, mes:0 }), "2026-12");
+  eq(mdNombrePlanilla(R, rpLecturaEj(), ""), "Planilla 2da quincena nov 2026 · 3 empleados · neto B/ 777.09");
+  eq(mdNombrePlanilla(R, rpLecturaEj(), " - 2").indexOf("· planilla 2 ·") !== -1, true);
+  eq(/^Por registrar en el CONIX\. Totales de la planilla: ingresos B\/ .*Retenciones al banco B\/ /.test(mdTextoPlanilla(R, { recibido:"2026-11-30 10:00" })), true);
+});
+
 /* --- resumen --- */
 asincronas.then(() => {
   console.log("\n" + "=".repeat(52));

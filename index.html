@@ -616,7 +616,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.01b";
+var APP_VERSION = "2026.12.01c";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10124,6 +10124,7 @@ function rpAlLlegarPlanillas(snap){
     var x = d.data(); if(!x || typeof x!=="object" || !x.lectura || typeof x.lectura!=="object") return;
     ps.push({ id:d.id, crudo:x, lectura:x.lectura, nombre:ppLimpio(x.nombre||x.de||""), recibido:ppLimpio(x.recibido||"").slice(0,20),
               archivo:ppFotoId(x.archivo), pagadas:Array.isArray(x.pagadas) ? x.pagadas.filter(function(k){ return typeof k==="string"; }) : [],
+              monday: x.monday && typeof x.monday==="object" ? { fecha:ppLimpio(x.monday.fecha||"").slice(0,40), tablero:ppLimpio(x.monday.tablero||"").slice(0,80), tarea:ppLimpio(x.monday.tarea||"").slice(0,200) } : null,
               descargas:Array.isArray(x.descargas) ? x.descargas.filter(function(z){ return z && typeof z==="object"; }).map(function(z){ return { tipo:z.tipo==="salarios" ? "salarios" : "retenciones", fecha:ppLimpio(z.fecha||"").slice(0,40), archivo:ppLimpio(z.archivo||"").slice(0,120), total:Number(z.total)||0 }; }) : [] });
   });
   ps.sort(function(a,b){ return a.recibido<b.recibido ? 1 : a.recibido>b.recibido ? -1 : (a.id<b.id ? -1 : 1); });
@@ -10133,6 +10134,7 @@ function rpAlLlegarPlanillas(snap){
 }
 function rpEscribirPlanilla(p){
   var d = Object.assign({}, p.crudo, { pagadas:p.pagadas, descargas:p.descargas });
+  if(p.monday) d.monday = p.monday;
   p.crudo = d;
   return rbCompartida() ? rbEscribir("planillas/"+p.id, d) : Promise.resolve();
 }
@@ -10188,7 +10190,8 @@ function rpPlanillasHtml(){
               return 'retenciones '+(R.externas.length+R.internas.length)+' · B/ '+fmt(total)+(pr?' (⚠ '+pr+')':'')+
                 ' — salarios '+R.salarios.length+' · B/ '+fmt(rpTotalSalarios(R))+(R.cheques.length?' · cheques '+R.cheques.length:'')+(psal?' (⚠ '+psal+')':'');
             })())+
-          (p.descargas.length?' — '+p.descargas.map(function(z){ return z.tipo==="salarios" ? "salarios bajados" : "retenciones bajadas"; }).join(", "):'')+'</span></div>';
+          (p.descargas.length?' — '+p.descargas.map(function(z){ return z.tipo==="salarios" ? "salarios bajados" : "retenciones bajadas"; }).join(", "):'')+
+          (p.monday?' — en Monday ✓':'')+'</span></div>';
       if(!abierta) return '<div class="step-block plegado">'+cab+'</div>';
       var cuerpo = '<p class="cg-note">Recibida '+esc(p.recibido)+(p.nombre?' de '+esc(p.nombre):'')+(p.archivo?' · <a href="/_blob/'+p.archivo+'" target="_blank" rel="noopener">ver el PDF</a>':'')+'</p>';
       p.descargas.forEach(function(z){ cuerpo += '<div class="pp-copia">⚠ Ya se descargó «'+esc(z.archivo)+'» el '+esc(z.fecha)+' por B/ '+fmt(z.total)+'. Lo que salió ahí no se vuelve a incluir'+(z.tipo==="salarios" ? (R.yaSalarios?' ('+R.yaSalarios+' salarios)':'') : (R.yaPagadas?' ('+R.yaPagadas+' partidas)':''))+'.</div>'; });
@@ -10247,6 +10250,12 @@ function rpPlanillasHtml(){
         }
         cuerpo += '<div class="pp-acciones"><button class="btn-export rp-bajar-sal" data-id="'+rbAtr(p.id)+'"'+(archS?'':' disabled')+'>Descargar '+esc(nombreS)+' · '+R.salarios.length+' salarios · B/ '+fmt(totalS)+'</button></div>';
       }
+      if(!rep && !R.errores.length){
+        mdIniciar();
+        cuerpo += p.monday
+          ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800;margin-top:12px">✓ En Monday para registrar en el CONIX: '+esc(p.monday.tablero)+' · '+esc(p.monday.tarea)+' · '+esc(p.monday.fecha)+'</div>'
+          : (MD.estado==="sin" ? '' : '<div class="pp-acciones"><button class="btn-export rp-monday" data-id="'+rbAtr(p.id)+'"'+(p.mondayEnviando?' disabled':'')+'>'+(p.mondayEnviando?'Enviando a Monday…':'Enviar a Monday para registrar en el CONIX')+'</button></div>');
+      }
       cuerpo += '<div class="pp-acciones"><button class="btn-plegar rp-quitar" data-id="'+rbAtr(p.id)+'">Quitar esta planilla</button></div>';
       return '<div class="step-block">'+cab+'<div class="step-body" style="padding:0 18px 14px">'+cuerpo+'</div></div>';
     }).join("") + '</div>';
@@ -10289,6 +10298,9 @@ function rpBind(){
         rbRedibujar();
       });
     };
+  });
+  app.querySelectorAll(".rp-monday").forEach(function(b){
+    b.onclick = function(){ var p = planilla(b.getAttribute("data-id")); if(p && !p.mondayEnviando) mdEnviarPlanilla(p, m.planillas); };
   });
   var abT = document.getElementById("rpAbrirTodas"), ceT = document.getElementById("rpCerrarTodas");
   if(abT) abT.onclick = function(){ m.planillasAbiertas = {}; (m.planillas||[]).forEach(function(p){ m.planillasAbiertas[p.id] = true; }); rbRedibujar(); };
@@ -11066,35 +11078,101 @@ function mdNombreSub(a){
   var f = /^\d{4}-\d{2}-\d{2}$/.test(a.fecha) ? cbFechaHora(new Date(a.fecha+"T12:00:00").getTime()).replace(/ \d\d:\d\d$/, "") : a.fecha;
   return (f+" · B/ "+fmt(a.monto)+" · "+(a.desc||"sin descripción")).slice(0, 255);
 }
+function mdTextoAlerta(a){ return ("Sin registrar en el CONIX — "+a.banco+" "+a.fecha+" B/ "+fmt(a.monto)+". "+(a.fuente||"")).slice(0, 2000); }
 function mdValoresSub(cols, persona, a){
   var v = {};
   if(cols.personas && persona) v[cols.personas] = { personsAndTeams:[{ id:persona.id, kind:"person" }] };
   if(cols.estado) v[cols.estado] = { label:cols.pendiente };
-  if(cols.texto) v[cols.texto] = ("Sin registrar en el CONIX — "+a.banco+" "+a.fecha+" B/ "+fmt(a.monto)+". "+(a.fuente||"")).slice(0, 2000);
+  if(cols.texto) v[cols.texto] = mdTextoAlerta(a);
   return v;
 }
 function mdIdAlertas(empresa, mes){ return (mdNorm(empresa).replace(/ /g, "-") || "x").slice(0, 60)+"-"+mes; }
 
-// Plan → qué se va a crear, sin escribir nada. Todo lo de Monday es dato de afuera: se valida la forma.
+// Dónde va algo en el tablero: la tarea del grupo del mes que cumple `esTarea`; si no está, el nombre y el
+// responsable salen de la misma tarea del mes más reciente (y se crea). Todo lo de Monday es dato de afuera.
+function mdUbicar(ctx, esTarea, nombrePorDefecto){
+  var grupo = mdGrupoDelMes(ctx.groups, ctx.mes);
+  var delMes = grupo ? ctx.items.filter(function(it){ return it.group && it.group.id===grupo.id; }) : [];
+  var xs = delMes.filter(function(it){ return esTarea(it.name); }), tarea = xs.length===1 ? xs[0] : null, modelo = null;
+  if(!tarea){
+    modelo = ctx.items.filter(function(it){ return esTarea(it.name); })
+      .sort(function(x, y){ return String(y.created_at||"")<String(x.created_at||"") ? -1 : 1; })[0] || null;
+  }
+  var fuente = tarea || modelo, resp = fuente ? (fuente.column_values||{})[ctx.colsTablero.personas] : "";
+  return { tarea:tarea, crear:!tarea, varias:xs.length>1, nombreTarea: fuente ? fuente.name : nombrePorDefecto,
+           responsableTexto:resp||"", persona:mdPersona(ctx.usuarios, resp) };
+}
+// Plan → qué se va a crear, sin escribir nada.
 function mdPlan(alertas, ctx){
   var bancos = {};
   alertas.forEach(function(a){ (bancos[a.banco] = bancos[a.banco] || []).push(a); });
-  var grupo = mdGrupoDelMes(ctx.groups, ctx.mes);
-  var delMes = grupo ? ctx.items.filter(function(it){ return it.group && it.group.id===grupo.id; }) : [];
   return Object.keys(bancos).map(function(banco){
-    var nuevas = bancos[banco].filter(function(a){ return ctx.enviadas.indexOf(a.clave)===-1; });
-    var tarea = mdTareaDe(delMes, banco), modelo = null;
-    if(!tarea){
-      // La misma tarea en otro mes: la más reciente da el nombre y el responsable.
-      var otras = ctx.items.filter(function(it){ return mdEsTareaDe(it.name, banco); })
-        .sort(function(x, y){ return String(y.created_at||"")<String(x.created_at||"") ? -1 : 1; });
-      modelo = otras[0] || null;
-    }
-    var resp = tarea ? (tarea.column_values||{})[ctx.colsTablero.personas] : modelo ? (modelo.column_values||{})[ctx.colsTablero.personas] : "";
-    return { banco:banco, alertas:bancos[banco], nuevas:nuevas, tarea:tarea, crear:!tarea,
-             nombreTarea: tarea ? tarea.name : modelo ? modelo.name : "Conciliacion "+banco,
-             responsableTexto: resp||"", persona: mdPersona(ctx.usuarios, resp) };
+    var u = mdUbicar(ctx, function(n){ return mdEsTareaDe(n, banco); }, "Conciliacion "+banco);
+    return Object.assign(u, { banco:banco, alertas:bancos[banco],
+      nuevas:bancos[banco].filter(function(a){ return ctx.enviadas.indexOf(a.clave)===-1; }) });
   });
+}
+// La tarea de registrar la planilla de esa quincena: «Registro de planillas 1ra quincena (salario - retenc.
+// prestaciones)» / «… 2da quincena …». «Registro de recibos de prestamo/adelanto a empleado 2da qq» no es.
+function mdEsTareaPlanilla(nombre, q){
+  var n = " "+mdNorm(nombre)+" ";
+  if(!/ REGISTRO DE (LAS )?PLANILLAS? /.test(n)) return false;
+  return q===1 ? / (1RA|1ERA|1A|PRIMERA|I) QUINCENA /.test(n) : / (2DA|2A|SEGUNDA|II) QUINCENA /.test(n);
+}
+// Lee lo necesario de Monday para ubicar algo: tablero de la empresa, columnas, tareas y usuarios (solo lecturas).
+function mdContexto(empresa, mes, boardId){
+  var ctx = { mes:mes, empresa:empresa };
+  var tableros = MD.boards ? Promise.resolve(MD.boards) : mdLlamar("workspace_info", { workspace_id:MD_WORKSPACE }).then(function(p){
+    var bs = p && p.data && p.data.root_items && p.data.root_items.boards;
+    MD.boards = mdTablerosElegibles(Array.isArray(bs) ? bs : []);
+    return MD.boards;
+  });
+  return tableros.then(function(bs){
+    if(!boardId){ var b = mdTableroDe(bs, empresa); if(b) boardId = String(b.id); }
+    if(!boardId) throw { propio:"No encontré un solo tablero de Monday para «"+empresa+"»." };
+    ctx.boardId = boardId;
+    return mdLlamar("get_board_info", { boardId:Number(boardId), filters:{ columns:{ only:true } } });
+  }).then(function(p){
+    var b = p && p.board;
+    if(!b || !Array.isArray(b.columns)) throw { propio:"Monday no devolvió la estructura del tablero." };
+    ctx.groups = b.groups || []; ctx.colsTablero = mdColumnas(b.columns); ctx.colsSub = mdColumnas(b.subItemColumns || []);
+    ctx.boardNombre = b.name;
+    return mdLlamar("get_board_items_page", { boardId:Number(ctx.boardId), includeColumns:true,
+      columnIds: ctx.colsTablero.personas ? [ctx.colsTablero.personas] : [], limit:2000 });
+  }).then(function(p){
+    ctx.items = (p && Array.isArray(p.items) ? p.items : []).filter(function(it){ return it && it.id && typeof it.name==="string"; });
+    return mdLlamar("list_users_and_teams", {});
+  }).then(function(p){
+    ctx.usuarios = mdUsuarios(p && (p.data || p));
+    return ctx;
+  });
+}
+// El grupo del mes (se crea si falta) → promesa con el grupo.
+function mdGrupoAsegurado(ctx){
+  var g = mdGrupoDelMes(ctx.groups, ctx.mes);
+  if(g) return Promise.resolve(g);
+  return mdLlamar("create_group", { boardId:String(ctx.boardId), groupName:mdTituloMes(ctx.mes) })
+    .then(function(){ return mdLlamar("get_board_info", { boardId:Number(ctx.boardId), filters:{ columns:{ only:true } } }); })
+    .then(function(p){
+      ctx.groups = (p && p.board && p.board.groups) || ctx.groups;
+      var g2 = mdGrupoDelMes(ctx.groups, ctx.mes); if(!g2) throw { propio:"Se creó el grupo del mes pero no lo encuentro." };
+      return g2;
+    });
+}
+// La tarea ubicada (se crea si falta, con su responsable y en PENDIENTE) → promesa con la tarea.
+function mdTareaAsegurada(ctx, g, u, esTarea){
+  if(u.tarea) return Promise.resolve(u.tarea);
+  var v = {};
+  if(ctx.colsTablero.personas && u.persona) v[ctx.colsTablero.personas] = { personsAndTeams:[{ id:u.persona.id, kind:"person" }] };
+  if(ctx.colsTablero.estado) v[ctx.colsTablero.estado] = { label:ctx.colsTablero.pendiente };
+  return mdLlamar("create_item", { boardId:Number(ctx.boardId), groupId:g.id, name:u.nombreTarea, columnValues:JSON.stringify(v) })
+    .then(function(){ return mdLlamar("get_board_items_page", { boardId:Number(ctx.boardId), limit:500,
+      filters:[{ columnId:"group", operator:"any_of", compareValue:[g.id] }] }); })
+    .then(function(p){
+      var xs = ((p && p.items) || []).filter(function(it){ return it && esTarea(it.name); });
+      if(xs.length!==1) throw { propio:"Se creó la tarea «"+u.nombreTarea+"» pero no la encuentro para colgarle el subelemento." };
+      return xs[0];
+    });
 }
 
 var MD = { mcp:null, listo:false, estado:"", error:"", ctx:null, plan:null, boards:null, boardId:"", empresa:"", enviando:false, hecho:"" };
@@ -11117,7 +11195,7 @@ function mdIniciar(){
   if(!c || typeof c.use!=="function"){ MD.estado = "sin"; return; }
   c.use("mcp").then(function(mcp){ MD.mcp = mcp; MD.estado = mcp ? "listo" : "sin"; mdRedibujar(); }, function(){ MD.estado = "sin"; mdRedibujar(); });
 }
-function mdRedibujar(){ if(STATE.view==="modulo1" && STATE.results) renderResultados(); }
+function mdRedibujar(){ if(STATE.view==="modulo1" && STATE.results) renderResultados(); else if(STATE.view==="modulo5") rbRedibujar(); }
 function mdEnviadas(id){
   return claude.use("db").then(function(db){
     if(!db) return [];
@@ -11140,29 +11218,9 @@ function mdPreparar(){
   if(!cbMesValido(mes)){ MD.error = "No se pudo saber de qué mes es la conciliación."; mdRedibujar(); return Promise.resolve(); }
   if(!empresa){ MD.error = "Escribí de qué empresa es esta conciliación."; mdRedibujar(); return Promise.resolve(); }
   MD.enviando = true; mdRedibujar();
-  var ctx = { mes:mes, empresa:empresa };
-  var tableros = MD.boards ? Promise.resolve(MD.boards) : mdLlamar("workspace_info", { workspace_id:MD_WORKSPACE }).then(function(p){
-    var bs = p && p.data && p.data.root_items && p.data.root_items.boards;
-    MD.boards = mdTablerosElegibles(Array.isArray(bs) ? bs : []);
-    return MD.boards;
-  });
-  return tableros.then(function(bs){
-    if(!MD.boardId){ var b = mdTableroDe(bs, empresa); if(b) MD.boardId = String(b.id); }
-    if(!MD.boardId){ throw { propio:"No encontré un solo tablero de Monday para «"+empresa+"». Elegilo en la lista." }; }
-    ctx.boardId = MD.boardId;
-    return mdLlamar("get_board_info", { boardId:Number(MD.boardId), filters:{ columns:{ only:true } } });
-  }).then(function(p){
-    var b = p && p.board;
-    if(!b || !Array.isArray(b.columns)) throw { propio:"Monday no devolvió la estructura del tablero." };
-    ctx.groups = b.groups || []; ctx.colsTablero = mdColumnas(b.columns); ctx.colsSub = mdColumnas(b.subItemColumns || []);
-    ctx.boardNombre = b.name;
-    return mdLlamar("get_board_items_page", { boardId:Number(MD.boardId), includeColumns:true,
-      columnIds: ctx.colsTablero.personas ? [ctx.colsTablero.personas] : [], limit:2000 });
-  }).then(function(p){
-    ctx.items = (p && Array.isArray(p.items) ? p.items : []).filter(function(it){ return it && it.id && typeof it.name==="string"; });
-    return mdLlamar("list_users_and_teams", {});
-  }).then(function(p){
-    ctx.usuarios = mdUsuarios(p && (p.data || p));
+  var ctx;
+  return mdContexto(empresa, mes, MD.boardId).then(function(c){
+    ctx = c; MD.boardId = c.boardId;
     return mdEnviadas(mdIdAlertas(empresa, mes)).catch(function(){ return []; });
   }).then(function(env){
     ctx.enviadas = env;
@@ -11175,36 +11233,19 @@ function mdEnviar(){
   var ctx = MD.ctx, plan = MD.plan; if(!ctx || !plan) return Promise.resolve();
   var id = mdIdAlertas(ctx.empresa, ctx.mes), enviadas = ctx.enviadas.slice(), creadas = 0;
   MD.enviando = true; MD.error = ""; mdRedibujar();
-  var grupo = mdGrupoDelMes(ctx.groups, ctx.mes);
-  var paso = grupo ? Promise.resolve(grupo) : mdLlamar("create_group", { boardId:String(ctx.boardId), groupName:mdTituloMes(ctx.mes) })
-    .then(function(){ return mdLlamar("get_board_info", { boardId:Number(ctx.boardId), filters:{ columns:{ only:true } } }); })
-    .then(function(p){ var g = mdGrupoDelMes(p && p.board && p.board.groups, ctx.mes); if(!g) throw { propio:"Se creó el grupo del mes pero no lo encuentro." }; return g; });
-  return paso.then(function(g){
+  return mdGrupoAsegurado(ctx).then(function(g){
     var i = 0;
     function siguienteBanco(){
       if(i>=plan.length) return Promise.resolve();
       var pb = plan[i++];
       if(!pb.nuevas.length) return siguienteBanco();
-      var tarea = pb.tarea ? Promise.resolve(pb.tarea) : (function(){
-        var v = {};
-        if(ctx.colsTablero.personas && pb.persona) v[ctx.colsTablero.personas] = { personsAndTeams:[{ id:pb.persona.id, kind:"person" }] };
-        if(ctx.colsTablero.estado) v[ctx.colsTablero.estado] = { label:ctx.colsTablero.pendiente };
-        return mdLlamar("create_item", { boardId:Number(ctx.boardId), groupId:g.id, name:pb.nombreTarea, columnValues:JSON.stringify(v) })
-          .then(function(){ return mdLlamar("get_board_items_page", { boardId:Number(ctx.boardId), limit:500,
-            filters:[{ columnId:"group", operator:"any_of", compareValue:[g.id] }] }); })
-          .then(function(p){
-            var t = mdTareaDe((p && p.items) || [], pb.banco);
-            if(!t) throw { propio:"Se creó la tarea «"+pb.nombreTarea+"» pero no la encuentro para colgarle las partidas." };
-            return t;
-          });
-      })();
+      var tarea = mdTareaAsegurada(ctx, g, pb, function(n){ return mdEsTareaDe(n, pb.banco); });
       return tarea.then(function(t){
         var j = 0;
         function siguiente(){
           if(j>=pb.nuevas.length) return Promise.resolve();
           var a = pb.nuevas[j++];
-          return mdLlamar("create_item", { boardId:Number(ctx.boardId), parentItemId:Number(t.id), name:mdNombreSub(a),
-            columnValues:JSON.stringify(mdValoresSub(ctx.colsSub, pb.persona, a)) })
+          return mdCrearSub(ctx, t.id, mdNombreSub(a), pb.persona, mdTextoAlerta(a))
             .then(function(){ creadas++; enviadas.push(a.clave); return mdAnotar(id, ctx.empresa, ctx.mes, enviadas).catch(function(){}); })
             .then(siguiente);
         }
@@ -11220,6 +11261,81 @@ function mdEnviar(){
     MD.error = (e && e.propio ? e.propio : mdErrorTexto(e)) + (creadas ? " Alcanzaron a crearse "+creadas+"; volvé a preparar antes de reintentar." : "");
     MD.plan = null; MD.ctx = null;
   }).then(function(){ MD.enviando = false; mdRedibujar(); });
+}
+/* ---- La planilla, pendiente de registrar en el CONIX (Diba, 1-dic-2026) ----
+   Cada planilla que llega se cuelga en Monday como subelemento de «Registro de planillas 1ra/2da quincena» de
+   esa empresa y mes, asignado al responsable de esa tarea y en PENDIENTE: ahí queda hasta que alguien la
+   registra en el CONIX y la tacha. Misma maquinaria que las alertas de la conciliación (mdContexto,
+   mdUbicar, mdGrupoAsegurado, mdTareaAsegurada). Lo enviado queda anotado en la propia planilla (`monday`). */
+var MD_PAGINA = "https://claude.ai/artifact/ArWZ4PHH6AiUXWkShCq7kQ";
+// El grupo NO es el mes de la planilla: en los tableros, «OCTUBRE 2026» es el ciclo que se trabaja durante
+// noviembre, y ahí está «Registro de planillas 2da quincena (mes actual)» para la planilla del 30-nov (lo
+// marcó Diba: «cuelga las que tienes de octubre»). Así que la planilla del mes M va al grupo del mes M−1.
+function mdMesPlanilla(R){
+  if(!R || !R.anio) return "";
+  var a = R.anio, m = R.mes;   // R.mes: 0 = enero → el anterior, en 1-12, es R.mes (o diciembre del año anterior)
+  if(m===0){ a--; m = 12; }
+  return a+"-"+(m<10?"0":"")+m;
+}
+function mdNombrePlanilla(R, L, suf){
+  var n = (L && L.empleados || []).length, neto = Number(L && L.totales && L.totales.neto) || 0;
+  return ("Planilla "+(R.q===1?"1ra":"2da")+" quincena "+PP_MESES[R.mes].slice(0,3)+" "+R.anio+(suf ? " · planilla"+suf.replace(" -","") : "")+
+    " · "+n+" empleados · neto B/ "+fmt(Math.abs(neto))).slice(0, 255);
+}
+// R se arma SIN lo ya descargado: para registrar en el CONIX cuenta la planilla entera, no lo que falta pagar.
+function mdTextoPlanilla(R, p){
+  var tc = function(xs){ return xs.reduce(function(t, x){ return t + rpCentavos(x.monto); }, 0)/100; };
+  var T = (p.lectura && p.lectura.totales) || {}, ab = function(v){ return fmt(Math.abs(Number(v)||0)); };
+  return ("Por registrar en el CONIX. Totales de la planilla: ingresos B/ "+ab(T.ingreso)+", deducciones B/ "+ab(T.deduccion)+
+    ", retenciones (SS/SE) B/ "+ab(T.retencion)+", neto B/ "+ab(T.neto)+
+    ". Retenciones al banco B/ "+fmt(rpTotal(R))+" ("+(R.externas.length+R.internas.length)+" líneas)"+
+    "; salarios por banco B/ "+fmt(rpTotalSalarios(R))+" ("+R.salarios.length+")"+
+    (R.cheques.length ? "; cheques B/ "+fmt(tc(R.cheques))+" ("+R.cheques.length+")" : "")+
+    (R.pendientes.length ? "; "+R.pendientes.length+" pendiente(s) sin resolver" : "")+
+    ". Recibida "+(p.recibido||"")+". Detalle y PDF en Mi Asistente Contable: "+MD_PAGINA).slice(0, 2000);
+}
+function mdEnviarPlanilla(p, ps){
+  var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques()), mes = mdMesPlanilla(R);
+  if(R.errores.length || !R.empresa || !mes) return avisar("Esta planilla no cuadra con sus propios totales: no se manda a Monday hasta que se pueda leer bien.");
+  var esTarea = function(n){ return mdEsTareaPlanilla(n, R.q); }, ctx, u;
+  p.mondayEnviando = true; rbRedibujar();
+  return mdContexto(R.empresa, mes).then(function(c){
+    ctx = c; u = mdUbicar(ctx, esTarea, "Registro de planillas "+(R.q===1?"1ra":"2da")+" quincena (salario - retenc. prestaciones)");
+    if(u.varias) throw { propio:"En "+ctx.boardNombre+" hay más de una tarea «Registro de planillas» de esa quincena en "+mdTituloMes(mes)+": dejá una sola." };
+    return confirmar("Se va a colgar en Monday, tablero "+ctx.boardNombre+", grupo "+mdTituloMes(mes)+":\n\n«"+mdNombrePlanilla(R, p.lectura, rpSufijo(p, ps))+"»\n\n"+
+      "bajo la tarea «"+u.nombreTarea+"»"+(u.crear?" (se crea)":"")+(mdGrupoDelMes(ctx.groups, mes)?"":" y el grupo del mes (se crea)")+
+      ", asignado a "+(u.persona ? u.persona.nombre : "nadie (la tarea no tiene un responsable que sea usuario de Monday)")+". ¿Seguir?");
+  }).then(function(ok){
+    if(!ok) return;
+    return mdGrupoAsegurado(ctx).then(function(g){ return mdTareaAsegurada(ctx, g, u, esTarea); }).then(function(t){
+      return mdCrearSub(ctx, t.id, mdNombrePlanilla(R, p.lectura, rpSufijo(p, ps)), u.persona,
+        mdTextoPlanilla(rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), [], rpColaboradores(), rpCheques()), p));
+    }).then(function(){
+      var hoy = new Date();
+      p.monday = { fecha:cbFechaHora(hoy.getTime()), tablero:ctx.boardNombre, tarea:u.nombreTarea };
+      return rpEscribirPlanilla(p);
+    });
+  }).catch(function(e){ avisar(e && e.propio ? e.propio : mdErrorTexto(e)); })
+    .then(function(){ p.mondayEnviando = false; rbRedibujar(); });
+}
+// Un subelemento bajo la tarea `padreId`. Si los subelementos del tablero no tienen columna de texto (el de
+// PANAFRUIT nació con las columnas por defecto: Owner, Estado sin PENDIENTE, Date), el detalle va como
+// comentario del subelemento — así no se pierde.
+function mdCrearSub(ctx, padreId, nombre, persona, texto){
+  var v = mdValoresSubTexto(ctx.colsSub, persona, texto);
+  return mdLlamar("create_item", { boardId:Number(ctx.boardId), parentItemId:Number(padreId), name:nombre, columnValues:JSON.stringify(v) })
+    .then(function(r){
+      var id = r && (r.item_id || r.id);
+      if(ctx.colsSub.texto || !id || !/^\d+$/.test(String(id))) return r;
+      return mdLlamar("create_update", { itemId:Number(id), body:esc(texto) }).then(function(){ return r; }, function(){ return r; });
+    });
+}
+function mdValoresSubTexto(cols, persona, texto){
+  var v = {};
+  if(cols.personas && persona) v[cols.personas] = { personsAndTeams:[{ id:persona.id, kind:"person" }] };
+  if(cols.estado) v[cols.estado] = { label:cols.pendiente };
+  if(cols.texto) v[cols.texto] = texto;
+  return v;
 }
 function mdPanelHtml(){
   var alertas = mdAlertas(STATE.results && STATE.results.paso3);
