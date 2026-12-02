@@ -103,6 +103,10 @@
   @keyframes floatIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
 
   .modules-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
+  .menu-seccion{margin:34px 0 14px;display:flex;align-items:baseline;gap:10px}
+  .menu-seccion:first-of-type{margin-top:8px}
+  .menu-seccion h3{font-family:"DM Serif Display",serif;font-weight:400;font-size:26px;color:var(--heading)}
+  .menu-seccion .num{font-size:13px;font-weight:800;letter-spacing:1.2px;color:var(--brand)}
   .module-card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:26px 26px 24px;
     box-shadow:0 10px 30px rgba(158,104,126,.09);cursor:pointer;transition:transform .18s ease,box-shadow .18s ease}
   .module-card:hover{transform:translateY(-4px);box-shadow:0 18px 40px rgba(158,104,126,.18)}
@@ -616,7 +620,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.02a";
+var APP_VERSION = "2026.12.02b";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -11410,9 +11414,9 @@ function renderMenu(){
       '<h2 class="hero-title">¿Qué cuadramos hoy?</h2>' +
       '<p class="hero-sub">Elige un módulo, sube tu Excel y te ayudo a encontrar las diferencias. Cada revisión es tuya y se borra al cerrar. ✨</p>' +
     '</div>' +
-    '<div class="modules-grid" id="modulesGrid"></div>' +
+    '<div id="modulesMenu"></div>' +
     '<div class="note-banner"><span class="ico">🔒</span><span class="txt">Nada se guarda en tu computadora. Al cerrar la pestaña, la sesión se descarta por completo.</span></div>';
-  var grid = document.getElementById("modulesGrid");
+  var menu = document.getElementById("modulesMenu");
   // Color del tag según tipo de módulo (rosado = conciliatorio de 2+ fuentes, morado = revisión de pendientes de 1 sola fuente),
   // no según si ya está construido — el estado construido/pendiente se refleja solo en la opacidad de la tarjeta.
   var TAG_CONCILIATORIO = {bg:"var(--brand-light)", color:"var(--brand-dark)"};
@@ -11443,7 +11447,27 @@ function renderMenu(){
       enabled:true, icon:"🏦", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
       tagText:"retenciones .csv", action:"Abrir"}
   ];
-  mods.forEach(function(m){
+  // El menú en bloques (Diba, 2-dic-2026): Conciliaciones, Pagos, Estados de cuenta y Facturas (vacío por ahora).
+  var porId = {}; mods.forEach(function(m){ porId[m.id] = m; });
+  MENU_BLOQUES.forEach(function(b, i){
+    var sec = document.createElement("div");
+    sec.className = "menu-seccion";
+    sec.innerHTML = '<span class="num">'+(i+1)+'</span><h3>'+esc(b.titulo)+'</h3>';
+    menu.appendChild(sec);
+    var grid = document.createElement("div");
+    grid.className = "modules-grid";
+    menu.appendChild(grid);
+    b.modulos.forEach(function(id){ if(porId[id]) grid.appendChild(tarjetaModulo(porId[id])); });
+    if(!b.modulos.length) grid.innerHTML = '<div class="module-card disabled"><h2>'+esc(b.titulo)+'</h2><p>'+esc(b.vacio||"")+'</p></div>';
+  });
+}
+var MENU_BLOQUES = [
+  { titulo:"Conciliaciones", modulos:["modulo1", "modulo2"] },
+  { titulo:"Pagos", modulos:["modulo4", "modulo5"] },
+  { titulo:"Estados de cuenta", modulos:["modulo3"] },
+  { titulo:"Facturas", modulos:[], vacio:"En preparación." }
+];
+function tarjetaModulo(m){
     var el = document.createElement("div");
     el.className = "module-card" + (m.enabled?"":" disabled");
     el.innerHTML =
@@ -11455,8 +11479,7 @@ function renderMenu(){
       '<p>'+m.desc+'</p>' +
       '<div class="module-action'+(m.enabled?"":" muted")+'">'+m.action+(m.enabled?' <span class="arrow">→</span>':'')+'</div>';
     if(m.enabled){ el.onclick = function(){ STATE.view = m.id; render(); }; }
-    grid.appendChild(el);
-  });
+    return el;
 }
 
 /* ---- De donde sale cada archivo ----
