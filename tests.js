@@ -7634,6 +7634,8 @@ test("monday: la planilla va a «Registro de planillas» de su quincena, con su 
   eq(mdNombrePlanilla(R, rpLecturaEj(), ""), "Planilla 2da quincena nov 2026 · 3 empleados · neto B/ 777.09");
   eq(mdNombrePlanilla(R, rpLecturaEj(), " - 2").indexOf("· planilla 2 ·") !== -1, true);
   eq(/^Por registrar en el CONIX\. Totales de la planilla: ingresos B\/ .*Retenciones al banco B\/ /.test(mdTextoPlanilla(R, { recibido:"2026-11-30 10:00" })), true);
+  // Va como actualización de la tarea, que está siempre TERMINADA (Diba, 2-dic-2026); el texto viene de un PDF.
+  eq(mdCuerpoPlanilla("Planilla <x>", "a & b"), "<b>Planilla &lt;x&gt;</b><br>a &amp; b");
 });
 
 /* --- resumen --- */

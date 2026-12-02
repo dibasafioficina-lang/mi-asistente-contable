@@ -616,7 +616,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.01c";
+var APP_VERSION = "2026.12.02a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -11263,10 +11263,12 @@ function mdEnviar(){
   }).then(function(){ MD.enviando = false; mdRedibujar(); });
 }
 /* ---- La planilla, pendiente de registrar en el CONIX (Diba, 1-dic-2026) ----
-   Cada planilla que llega se cuelga en Monday como subelemento de «Registro de planillas 1ra/2da quincena» de
-   esa empresa y mes, asignado al responsable de esa tarea y en PENDIENTE: ahí queda hasta que alguien la
-   registra en el CONIX y la tacha. Misma maquinaria que las alertas de la conciliación (mdContexto,
-   mdUbicar, mdGrupoAsegurado, mdTareaAsegurada). Lo enviado queda anotado en la propia planilla (`monday`). */
+   Cada planilla que llega se cuelga en Monday como ACTUALIZACIÓN (comentario) de la tarea «Registro de planillas
+   1ra/2da quincena» de esa empresa y mes. Esa tarea está siempre TERMINADA (Diba, 2-dic-2026: «siempre va a estar
+   terminado, agrega el archivo como una actualización»), así que un subelemento en PENDIENTE no servía. El PDF lo
+   adjunta la tarea programada: la página no puede subir archivos a Monday (su red está bloqueada). Misma
+   maquinaria que las alertas de la conciliación (mdContexto, mdUbicar, mdGrupoAsegurado, mdTareaAsegurada). Lo
+   enviado queda anotado en la propia planilla (`monday`). */
 var MD_PAGINA = "https://claude.ai/artifact/ArWZ4PHH6AiUXWkShCq7kQ";
 // El grupo NO es el mes de la planilla: en los tableros, «OCTUBRE 2026» es el ciclo que se trabaja durante
 // noviembre, y ahí está «Registro de planillas 2da quincena (mes actual)» para la planilla del 30-nov (lo
@@ -11294,6 +11296,8 @@ function mdTextoPlanilla(R, p){
     (R.pendientes.length ? "; "+R.pendientes.length+" pendiente(s) sin resolver" : "")+
     ". Recibida "+(p.recibido||"")+". Detalle y PDF en Mi Asistente Contable: "+MD_PAGINA).slice(0, 2000);
 }
+// El cuerpo de la actualización: el nombre en negrita y el detalle debajo. Todo pasa por esc(): viene de un PDF.
+function mdCuerpoPlanilla(nombre, texto){ return "<b>"+esc(nombre)+"</b><br>"+esc(texto); }
 function mdEnviarPlanilla(p, ps){
   var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques()), mes = mdMesPlanilla(R);
   if(R.errores.length || !R.empresa || !mes) return avisar("Esta planilla no cuadra con sus propios totales: no se manda a Monday hasta que se pueda leer bien.");
@@ -11303,13 +11307,14 @@ function mdEnviarPlanilla(p, ps){
     ctx = c; u = mdUbicar(ctx, esTarea, "Registro de planillas "+(R.q===1?"1ra":"2da")+" quincena (salario - retenc. prestaciones)");
     if(u.varias) throw { propio:"En "+ctx.boardNombre+" hay más de una tarea «Registro de planillas» de esa quincena en "+mdTituloMes(mes)+": dejá una sola." };
     return confirmar("Se va a colgar en Monday, tablero "+ctx.boardNombre+", grupo "+mdTituloMes(mes)+":\n\n«"+mdNombrePlanilla(R, p.lectura, rpSufijo(p, ps))+"»\n\n"+
-      "bajo la tarea «"+u.nombreTarea+"»"+(u.crear?" (se crea)":"")+(mdGrupoDelMes(ctx.groups, mes)?"":" y el grupo del mes (se crea)")+
-      ", asignado a "+(u.persona ? u.persona.nombre : "nadie (la tarea no tiene un responsable que sea usuario de Monday)")+". ¿Seguir?");
+      "como actualización de la tarea «"+u.nombreTarea+"»"+(u.crear?" (se crea)":"")+(mdGrupoDelMes(ctx.groups, mes)?"":" y el grupo del mes (se crea)")+
+      ". El PDF no se adjunta desde acá: lo adjunta la tarea programada. ¿Seguir?");
   }).then(function(ok){
     if(!ok) return;
     return mdGrupoAsegurado(ctx).then(function(g){ return mdTareaAsegurada(ctx, g, u, esTarea); }).then(function(t){
-      return mdCrearSub(ctx, t.id, mdNombrePlanilla(R, p.lectura, rpSufijo(p, ps)), u.persona,
-        mdTextoPlanilla(rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), [], rpColaboradores(), rpCheques()), p));
+      if(!t || !/^\d+$/.test(String(t.id))) throw { propio:"No encuentro la tarea «"+u.nombreTarea+"» para colgarle la planilla." };
+      return mdLlamar("create_update", { itemId:Number(t.id), body:mdCuerpoPlanilla(mdNombrePlanilla(R, p.lectura, rpSufijo(p, ps)),
+        mdTextoPlanilla(rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), [], rpColaboradores(), rpCheques()), p)) });
     }).then(function(){
       var hoy = new Date();
       p.monday = { fecha:cbFechaHora(hoy.getTime()), tablero:ctx.boardNombre, tarea:u.nombreTarea };
