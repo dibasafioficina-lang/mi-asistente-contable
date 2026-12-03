@@ -7649,8 +7649,8 @@ test("estados de proveedores: el ZIP va por proveedor y se abre bien", () => {
                { proveedor:"XYZ", fecha:"2026-11-15", tipo:"pdf", cliente:"", empresa:"" }];
   eq(epRutasZip(est, ["SHOPPING", "BLVD"]).join("|"),
     "ESTADOS DE CUENTA/SHOPPING/ABC/2026-11-30 ABC.pdf|ESTADOS DE CUENTA/SHOPPING/ABC/2026-11-30 ABC (2).pdf|ESTADOS DE CUENTA/INVERSIONES FULANO, S.A/PROVEEDOR SIN NOMBRE/sin fecha PROVEEDOR SIN NOMBRE.xlsx|ESTADOS DE CUENTA/SIN EMPRESA/XYZ/2026-11-15 XYZ.pdf");
-  eq(epNombreZip("SHOPPING", new Date(2026, 11, 2)), "ESTADOS DE CUENTA SHOPPING 2-dic-2026.zip");
-  eq(epNombreZip("", new Date(2026, 11, 2)), "ESTADOS DE CUENTA 2-dic-2026.zip", "el de todas las empresas");
+  eq(epNombreZip("SHOPPING", new Date(2026, 11, 2, 9, 5)), "ESTADOS DE CUENTA SHOPPING 2-dic-2026 09h05.zip");
+  eq(epNombreZip("", new Date(2026, 11, 2, 9, 5)), "ESTADOS DE CUENTA 2-dic-2026 09h05.zip", "el de todas las empresas");
   eq(epCrc32(Buffer.from("123456789")), 0xCBF43926, "CRC-32 estándar");
   const zip = epZip([{ ruta:"PEÑA/a.txt", datos:Buffer.from("hola") }, { ruta:"B/b.txt", datos:Buffer.from("chau!") }], new Date(2026, 11, 2, 10, 0, 0));
   const cfb = XLSX.CFB.read(Buffer.from(zip), { type:"buffer" });
@@ -7683,8 +7683,8 @@ test("registro de plantilla de pagos: una carpeta con ese nombre y una subcarpet
     "REGISTRO DE PLANTILLA DE PAGOS/BLVD/2026-12-03 St. Georges - pago proveedores STG BLVD 3 de diciembre 2026.txt|" +
     "REGISTRO DE PLANTILLA DE PAGOS/BLVD/2026-12-03 - pago proveedores STG BLVD 3 de diciembre 2026.txt|" +
     "REGISTRO DE PLANTILLA DE PAGOS/SIN EMPRESA/sin fecha St. Georges - comprobante.pdf");
-  eq(rgNombreZip("", new Date(2026, 11, 3)), "REGISTRO DE PLANTILLA DE PAGOS 3-dic-2026.zip");
-  eq(rgNombreZip("BLVD", new Date(2026, 11, 3)), "REGISTRO DE PLANTILLA DE PAGOS BLVD 3-dic-2026.zip");
+  eq(rgNombreZip("", new Date(2026, 11, 3, 14, 30)), "REGISTRO DE PLANTILLA DE PAGOS 3-dic-2026 14h30.zip");
+  eq(rgNombreZip("BLVD", new Date(2026, 11, 3, 14, 30)), "REGISTRO DE PLANTILLA DE PAGOS BLVD 3-dic-2026 14h30.zip");
   eq(rgAgrupar(regs).map(g => g.empresa + ":" + g.registros.length).join("|"), "BLVD:2|:1", "sin empresa al final");
 });
 asincronas = asincronas.then(() => {
@@ -7719,7 +7719,14 @@ test("bajar a la PC: todo en un ZIP, por tipo de documento y por empresa", () =>
      "la planilla repetida no se baja dos veces; la misma foto de pendientes y de pagadas es una sola factura");
   eq(it.map(x => x.bajado).join(","), "false,false,true", "lo bajado se reconoce por la foto");
   eq(arcExt("image/jpeg") + arcExt("image/png") + arcExt("application/pdf") + arcExt(""), "jpgpngpdfbin");
-  eq(arcNombreZip(new Date(2026, 11, 3)), "MI ASISTENTE CONTABLE 3-dic-2026.zip");
+  eq(arcNombreZip(new Date(2026, 11, 3, 16, 7)), "MI ASISTENTE CONTABLE 3-dic-2026 16h07.zip", "con la hora: dos ZIP del mismo día no chocan");
+});
+
+test("FARMACIA SOLDEMI es SOLDEMI, no queda sin empresa", () => {
+  const emps = ["FARMACIA", "SOLDEMI", "SHOPPING"];
+  eq(ppEmpresaDeTexto("FARMACIA SOLDEMI", emps).empresa, "SOLDEMI");
+  eq(ppEmpresaDeTexto("4907-SOLDEMI S.A", emps).empresa, "SOLDEMI");
+  eq(ppEmpresaDeTexto("FARMACIA", emps).empresa, "FARMACIA", "la FARMACIA sola sigue siendo FARMACIA");
 });
 
 test("estados de proveedores: un estado que llega como foto se acepta", () => {

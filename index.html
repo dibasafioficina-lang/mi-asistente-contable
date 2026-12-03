@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.03d";
+var APP_VERSION = "2026.12.03e";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -9039,7 +9039,10 @@ var PP_RAZONES = {
   "SHOPPING": ["SHOPPING CENTER BUILDING"],
   "GANADERA": ["GANADERA SANTA RHITA", "SANTA RHITA"],
   "BLVD": ["BLVD QUINTA AVENIDA", "BOULEVARD QUINTA AVENIDA", "QUINTA AVENIDA"],
-  "NATURAL": ["NATURAL PRODUCTOS AGRICOLAS"]
+  "NATURAL": ["NATURAL PRODUCTOS AGRICOLAS"],
+  // FARMACIA y SOLDEMI son la misma empresa, Farmacia Soldemi (Diba, 3-dic-2026). Sin esto, «FARMACIA SOLDEMI»
+  // nombraba a las dos y quedaba sin empresa; va a SOLDEMI, que es como la nombran la planilla y las facturas.
+  "SOLDEMI": ["FARMACIA SOLDEMI"]
 };
 /* ¿Qué empresa de la plantilla nombra este texto? → { empresa, posibles }.
    "BLVD Quinta Ave" nombra a BLVD. Si nombra a dos y una contiene a la otra gana la más larga
@@ -11034,9 +11037,12 @@ function epRutasZip(estados, empresas){
   });
 }
 // Sin empresa: el ZIP con todas, una carpeta por empresa adentro.
+/* La fecha Y la hora en el nombre del ZIP (Diba, 3-dic-2026): con solo el día, el segundo ZIP del mismo día se
+   llamaba igual que el primero y Windows pedía reemplazarlo — y reemplazar uno sin extraer pierde sus archivos. */
+function zipSello(d){ return d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3)+"-"+d.getFullYear()+" "+("0"+d.getHours()).slice(-2)+"h"+("0"+d.getMinutes()).slice(-2); }
 function epNombreZip(empresa, hoy){
   var d = hoy || new Date();
-  return "ESTADOS DE CUENTA "+(empresa ? epNombreSeguro(empresa)+" " : "")+d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3)+"-"+d.getFullYear()+".zip";
+  return "ESTADOS DE CUENTA "+(empresa ? epNombreSeguro(empresa)+" " : "")+zipSello(d)+".zip";
 }
 /* Un ZIP sin compresión (los PDF y los Excel ya vienen comprimidos): CRC-32, encabezado local por archivo,
    directorio central y fin. Nombres en UTF-8 (bit 11) para que las tildes y la Ñ lleguen bien. */
@@ -11274,7 +11280,7 @@ function rgRutasZip(registros){
 }
 function rgNombreZip(empresa, hoy){
   var d = hoy || new Date();
-  return RG_CARPETA+(empresa ? " "+epNombreSeguro(empresa) : "")+" "+d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3)+"-"+d.getFullYear()+".zip";
+  return RG_CARPETA+(empresa ? " "+epNombreSeguro(empresa) : "")+" "+zipSello(d)+".zip";
 }
 function rgHoy(){ var d = new Date(), m = d.getMonth()+1, x = d.getDate(); return d.getFullYear()+"-"+(m<10?"0":"")+m+"-"+(x<10?"0":"")+x; }
 
@@ -11602,7 +11608,7 @@ function arcRutas(items){
     return ruta;
   });
 }
-function arcNombreZip(hoy){ var d = hoy || new Date(); return "MI ASISTENTE CONTABLE "+d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3)+"-"+d.getFullYear()+".zip"; }
+function arcNombreZip(hoy){ return "MI ASISTENTE CONTABLE "+zipSello(hoy || new Date())+".zip"; }
 function arcDb(){
   var c = typeof window!=="undefined" ? window.claude : null;
   if(!c || typeof c.use!=="function") return Promise.resolve(null);
