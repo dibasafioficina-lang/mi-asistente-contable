@@ -50,7 +50,7 @@ Verifica su propia lectura contra los totales que el navegador declara al pie (`
 
 Cada módulo sigue la misma plantilla: N espacios de carga de Excel (identificados con nombre/patrón esperado + estado "Sin subir"/"Subido: [nombre]"), detección automática de columnas por nombre de encabezado (tolerante a acentos/mayúsculas, soporta encabezados en 1 o 2 filas), lógica de comparación propia del módulo, y un checklist de hallazgos agrupado por paso/etapa, exportable a Excel (columnas: paso, fecha, banco/cuenta, hallazgo, fuente, corregido).
 
-**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulos 1 y 2), 2 Pagos (4 y 5), 3 Estados de cuenta (3) y 4 Facturas (vacío, «En preparación»). Un módulo nuevo se suma en `mods` y en su bloque.
+**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulos 1, 2 y el buzón bancario 3), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) y 4 Facturas (vacío, «En preparación»). Un módulo nuevo se suma en `mods` y en su bloque.
 
 Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pendientes (1), multi-etapa (varios, con pasos encadenados).
 
@@ -63,6 +63,8 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 | 3 | Conciliación bancaria | Construido (1-dic-2026) — buzón donde el equipo manda los archivos del mes y quien concilia los carga en el Módulo 1. Reemplaza al «Conciliador de auxiliares». Ver abajo |
 | 4 | Plantilla de pagos STG | Construido — plantilla madre compartida y editable, generador del archivo, lectura de facturas desde fotos y entrada automática desde WhatsApp. Ver abajo |
 | 5 | Plantilla de pagos Banistmo | Retenciones de planilla (plantilla general, 26-nov-2026) y lectura de la planilla en PDF que llega por WhatsApp, con el archivo de retenciones y el de salarios aparte (30-nov-2026). Pendiente: los pagos a proveedores por Banistmo. Ver abajo |
+| 6 | Estados de cuenta de proveedores | Construido (2-dic-2026) — los estados que mandan los proveedores por WhatsApp, por empresa, bajados en un ZIP por empresa para la carpeta de la PC. Ver abajo |
+| 7 | Registro de plantilla de pagos | Construido (3-dic-2026) — el detalle de cada pago, subido desde la página y bajado en la carpeta «REGISTRO DE PLANTILLA DE PAGOS», una subcarpeta por empresa. Ver abajo |
 
 ### Módulo 1 — Conciliador Caja y Banco
 
@@ -111,6 +113,24 @@ Pedido de Diba (1-dic-2026): el equipo entra a la página con su cuenta de Claud
 - El resumen se arma con la planilla **entera** (sin descontar lo ya descargado): para registrar cuenta todo.
 - Lo enviado queda en la planilla (`monday: {fecha, tablero, tarea}`): la tarjeta lo muestra y no ofrece el botón otra vez. La repetida no se manda.
 - Primera carga (1 y 2-dic-2026, desde la sesión con el conector): 17 planillas de la II quincena de noviembre (Petty, BOUTI, BLVD, Shopping 1ra y 2da, Panafruit ×3, Calizas ×4, Ganadera, Natural ×3, Sufechi), cada una con su PDF.
+
+### Módulo 6 — Estados de cuenta de proveedores
+
+Pedido de Diba (2-dic-2026). Son los estados de cuenta que mandan los **proveedores** (lo que dicen que se les debe), **no** los del banco y **no** para pagar: se cotejan contra la cuenta por pagar del CONIX con **otra herramienta** (una Skill) que los lee de una **carpeta de la PC, una por empresa**. La única función de la app es hacerlos llegar a esa carpeta.
+
+- **Entran solos por WhatsApp**, en Excel o PDF: la tarea programada (paso b1) reconoce un documento que dice «ESTADO DE CUENTA» emitido por un proveedor (uno de banco se salta), lee proveedor, a quién va (`cliente`), fecha de corte, saldo y dudas, y lo guarda en la base como el buzón bancario: `estprov/<id>` `{proveedor, cliente, empresa, fecha, saldo, dudas, tipo, nombre, tam, sha, partes, gz, de, recibido, mensaje, ts, bajado}` y el archivo en `epartes/<id>-<n>` `{estado, n, b64}` (gzip + base64, trozos de 190,000; primero los trozos). La página comprueba tamaño y SHA-256 al traerlo (`epTraer`).
+- **La empresa** se propone con la regla de las facturas (`ppEmpresaDeTexto` sobre `cliente`, contra los encabezados de la plantilla madre); sin una sola, queda en «Sin empresa». «Editar» corrige empresa, proveedor, fecha y saldo (`epSaldoDeTexto`: estricto, admite cero y negativo).
+- **A la PC por ZIP** (`epZip`, sin compresión, nombres en UTF-8): la página no puede escribir en una carpeta, solo descargar. **Una carpeta por empresa, sacada del encabezado del estado** (Diba, 2-dic-2026; `epCarpetaEmpresa`: la empresa de la plantilla que nombra el encabezado, o la escrita a mano, o si no el propio texto del encabezado), y adentro una por proveedor: `SHOPPING/ABC/2026-11-30 ABC.pdf`. «Descargar todo» baja todas las empresas en un ZIP (`ESTADOS DE CUENTA 2-dic-2026.zip`) y cada empresa tiene el suyo; se descomprime en la carpeta de estados de cuenta de la PC. Lo que sale en un ZIP queda `bajado` y se ofrece «ZIP solo los nuevos».
+- No entra al respaldo de Supabase, a propósito: el registro es la carpeta de la PC.
+
+### Módulo 7 — Registro de plantilla de pagos
+
+Pedido de Diba (3-dic-2026), en el bloque Pagos: quien paga sube **todo el detalle de los pagos** (la plantilla que se subió al banco, el comprobante, el Excel del desglose) para que quede en una carpeta de la PC llamada **«REGISTRO DE PLANTILLA DE PAGOS»**.
+
+- **Se sube desde la página** (no por WhatsApp): uno o varios archivos (PDF, Excel, CSV, TXT, PNG, JPG; tope 15 MB cada uno) con empresa, banco (St. Georges / Banistmo / Otro), fecha del pago, nota y quién lo sube.
+- Se guarda igual que el buzón: `regpagos/<id>` `{empresa, banco, fecha, nombre, tam, partes, gz, sha, de, nota, ts, bajado}` y el archivo en `rgpartes/<id>-<n>` `{registro, n, b64}`. `trozosTraer` es la lectura común de los tres buzones en trozos (la usan este módulo y el 6).
+- **A la PC por ZIP** con la carpeta ya adentro: `REGISTRO DE PLANTILLA DE PAGOS/BLVD/2026-12-03 St. Georges - pago proveedores STG BLVD.txt` (`rgRutasZip`). «Descargar todo» o el ZIP de una empresa; lo bajado queda marcado y se ofrece «solo los nuevos».
+- No entra al respaldo de Supabase, a propósito: el registro es la carpeta de la PC.
 
 ### Módulo 4 — Plantilla de pagos STG
 

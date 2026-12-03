@@ -585,6 +585,8 @@ var STATE = {
          alta:{ abierta:false, empresa:"", cuenta:"", nombre:"", banco:"", error:"" }, pagos:null, descargas:{}, errorForm:"", fotos:[], bandeja:[], minis:{}, leyendo:false,
          form:{ empresa:"", benef:"", factura:"", monto:"", todas:false } },
   mod3:{ form:{ empresa:"", mes:"", casilla:"", nota:"", archivo:"", bytes:null, filas:null }, de:"", error:"", ok:"", enviando:false, cargando:false },
+  mod6:{ editando:"", bajando:"" },
+  mod7:{ form:{ empresa:"", banco:"", fecha:"", nota:"", archivos:[] }, de:"", error:"", ok:"", guardando:false, bajando:"" },
   mod5:{ filas:null, generadas:null, internas:null, colaboradores:null, cheques:null, importeColab:null, planillas:[], planillasAbiertas:{}, importeInternas:null, madreAbierta:false, sinGuardar:false, importe:null, filtro:"", errorGen:"",
          alta:{ ruc:"", entidad:"", cuenta:"", ruta:"", persona:"", monto:"", tipo:"52", error:"" },
          gen:{ empresa:"", q:(new Date().getDate()<=15?1:2), mes:new Date().getMonth(), anio:new Date().getFullYear(), ajustes:{} } },
@@ -620,7 +622,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.02b";
+var APP_VERSION = "2026.12.03a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10977,6 +10979,539 @@ function renderModulo3(){
   });
 }
 
+/* ---- Estados de cuenta de proveedores (Diba, 2-dic-2026) ----
+   El equipo manda al WhatsApp de la oficina los estados de cuenta de los PROVEEDORES (lo que el proveedor dice
+   que se le debe), en Excel o PDF. No son para pagar: se cotejan contra la cuenta por pagar del CONIX con otra
+   herramienta, que los lee de una carpeta de la PC — una por empresa. La tarea programada los guarda en la base
+   de la página (`estprov/<id>` + el archivo en trozos en `epartes/<id>-<n>`, igual que el buzón bancario) con lo
+   que se lee del documento: proveedor, a quién va, fecha de corte y saldo. La página los agrupa por empresa y
+   baja un ZIP por empresa, ordenado por proveedor, para descomprimirlo en esa carpeta.
+   - La página no puede escribir en una carpeta de la PC: lo más que puede es descargar. Por eso el ZIP.
+   - La empresa se propone con la misma regla de las facturas (`ppEmpresaDeTexto`, con la razón social); si no
+     sale una sola, queda en «Sin empresa» y se asigna a mano.
+   - Lo leído del documento es un dato sin confianza: se muestra con sus dudas y se corrige en pantalla.
+   - No entra al respaldo de Supabase, a propósito: el registro es la carpeta de la PC. */
+var EP_BASE = { iniciada:false, estado:"", db:null, lista:[], empresas:[], listo:false, error:"" };
+var EP_TIPOS = { pdf:"application/pdf", xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xls:"application/vnd.ms-excel", csv:"text/csv" };
+function epFechaValida(s){ return /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(String(s||"")); }
+// Un estado que llega de la base → objeto limpio, o null.
+function epValido(id, x){
+  if(!x || typeof x!=="object" || !/^[a-z0-9-]{6,60}$/.test(String(id||""))) return null;
+  var tipo = String(x.tipo||"").toLowerCase();
+  if(!EP_TIPOS[tipo]) return null;
+  var partes = x.partes, tam = x.tam;
+  if(typeof partes!=="number" || partes<1 || partes>200 || Math.floor(partes)!==partes) return null;
+  if(typeof tam!=="number" || tam<1 || tam>CB_MAX_BYTES) return null;
+  var nombre = cbTexto(x.nombre, 120);
+  if(!nombre) return null;
+  var saldo = typeof x.saldo==="number" && isFinite(x.saldo) ? Math.round(x.saldo*100)/100 : null;
+  return { id:String(id), empresa:cbEmpresa(x.empresa), cliente:cbTexto(x.cliente, 120), proveedor:cbTexto(x.proveedor, 80).toUpperCase(),
+           fecha:epFechaValida(x.fecha) ? x.fecha : "", saldo:saldo, nombre:nombre, tipo:tipo, tam:tam, partes:partes,
+           gz:x.gz===true, sha:/^[0-9a-f]{64}$/.test(String(x.sha||"")) ? x.sha : "",
+           de:cbTexto(x.de, 60), recibido:cbTexto(x.recibido, 20),
+           dudas:Array.isArray(x.dudas) ? x.dudas.slice(0, 5).map(function(d){ return cbTexto(d, 160); }).filter(Boolean) : [],
+           bajado:typeof x.bajado==="number" ? x.bajado : 0, ts:typeof x.ts==="number" ? x.ts : 0 };
+}
+// La empresa: la que se escribió a mano o se anotó; si no, la que nombra «a quién va» (una sola).
+function epEmpresaDe(e, empresas){
+  if(e.empresa) return e.empresa;
+  var r = ppEmpresaDeTexto(e.cliente, empresas||[]);
+  return r.empresa || "";
+}
+// Agrupados por empresa (los sin empresa primero), y dentro por proveedor y fecha.
+function epAgrupar(lista, empresas){
+  var g = {};
+  lista.forEach(function(e){ var k = epEmpresaDe(e, empresas); (g[k] = g[k] || { empresa:k, estados:[] }).estados.push(e); });
+  return Object.keys(g).sort(function(a, b){ return a===b ? 0 : !a ? -1 : !b ? 1 : a<b ? -1 : 1; }).map(function(k){
+    g[k].estados.sort(function(a, b){ return a.proveedor<b.proveedor ? -1 : a.proveedor>b.proveedor ? 1 : (b.fecha||"").localeCompare(a.fecha||"") || b.ts-a.ts; });
+    return g[k];
+  });
+}
+// Un nombre que vale como carpeta o archivo en Windows: sin \ / : * ? " < > | ni puntos o espacios al final.
+function epNombreSeguro(s, porDefecto){
+  var t = String(s||"").replace(/[\\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().replace(/[. ]+$/, "").slice(0, 80);
+  return t || porDefecto || "SIN NOMBRE";
+}
+function epFechaTexto(iso){ if(!epFechaValida(iso)) return ""; var p = iso.split("-"); return parseInt(p[2],10)+"-"+CB_MESES[parseInt(p[1],10)-1].slice(0,3)+"-"+p[0]; }
+// La carpeta de la empresa, por lo que dice el encabezado del estado (Diba, 2-dic-2026: «una carpeta por empresa,
+// guiándote por el encabezado»): la empresa de la plantilla que nombra («SHOPPING CENTER BUILDING, S.A.» → SHOPPING)
+// o la escrita a mano; si no se reconoce, el propio texto del encabezado, para que no se mezcle con otra.
+function epCarpetaEmpresa(e, empresas){
+  return epNombreSeguro(epEmpresaDe(e, empresas) || ppMayus(e.cliente), "SIN EMPRESA");
+}
+// Las rutas dentro del ZIP: «SHOPPING/PROVEEDOR/2026-11-30 PROVEEDOR.pdf». Dos iguales llevan « (2)», « (3)».
+function epRutasZip(estados, empresas){
+  var usadas = {};
+  return estados.map(function(e){
+    var prov = epNombreSeguro(e.proveedor, "PROVEEDOR SIN NOMBRE");
+    var base = epCarpetaEmpresa(e, empresas)+"/"+prov+"/"+(e.fecha || "sin fecha")+" "+prov, ruta = base+"."+e.tipo, n = 1;
+    while(usadas[ruta.toUpperCase()]){ n++; ruta = base+" ("+n+")."+e.tipo; }
+    usadas[ruta.toUpperCase()] = true;
+    return ruta;
+  });
+}
+// Sin empresa: el ZIP con todas, una carpeta por empresa adentro.
+function epNombreZip(empresa, hoy){
+  var d = hoy || new Date();
+  return "ESTADOS DE CUENTA "+(empresa ? epNombreSeguro(empresa)+" " : "")+d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3)+"-"+d.getFullYear()+".zip";
+}
+/* Un ZIP sin compresión (los PDF y los Excel ya vienen comprimidos): CRC-32, encabezado local por archivo,
+   directorio central y fin. Nombres en UTF-8 (bit 11) para que las tildes y la Ñ lleguen bien. */
+var EP_CRC = null;
+function epCrc32(u8){
+  if(!EP_CRC){ EP_CRC = []; for(var n=0;n<256;n++){ var c = n; for(var k=0;k<8;k++) c = c&1 ? 0xEDB88320^(c>>>1) : c>>>1; EP_CRC[n] = c>>>0; } }
+  var crc = 0xFFFFFFFF;
+  for(var i=0;i<u8.length;i++) crc = EP_CRC[(crc^u8[i])&0xFF]^(crc>>>8);
+  return (crc^0xFFFFFFFF)>>>0;
+}
+function epUtf8(s){ return typeof TextEncoder!=="undefined" ? new TextEncoder().encode(s) : Uint8Array.from(Buffer.from(s, "utf8")); }
+function epZip(archivos, fecha){
+  var d = fecha || new Date();
+  var hora = (d.getHours()<<11)|(d.getMinutes()<<5)|(Math.floor(d.getSeconds()/2));
+  var dia = ((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+  var locales = [], central = [], off = 0;
+  function u16(v){ return [v&0xFF, (v>>>8)&0xFF]; }
+  function u32(v){ return [v&0xFF, (v>>>8)&0xFF, (v>>>16)&0xFF, (v>>>24)&0xFF]; }
+  archivos.forEach(function(a){
+    var nom = epUtf8(a.ruta), crc = epCrc32(a.datos), tam = a.datos.length;
+    var comun = [].concat(u16(20), u16(0x0800), u16(0), u16(hora), u16(dia), u32(crc), u32(tam), u32(tam), u16(nom.length), u16(0));
+    var loc = new Uint8Array([0x50,0x4B,0x03,0x04].concat(comun));
+    locales.push(loc, nom, a.datos);
+    central.push(new Uint8Array([0x50,0x4B,0x01,0x02].concat(u16(20), comun, u16(0), u16(0), u16(0), u32(0), u32(off))), nom);
+    off += loc.length + nom.length + tam;
+  });
+  var tamCentral = central.reduce(function(t, x){ return t+x.length; }, 0);
+  var fin = new Uint8Array([0x50,0x4B,0x05,0x06].concat(u16(0), u16(0), u16(archivos.length), u16(archivos.length), u32(tamCentral), u32(off), u16(0)));
+  var partes = locales.concat(central, [fin]), total = partes.reduce(function(t, x){ return t+x.length; }, 0);
+  var out = new Uint8Array(total), p = 0;
+  partes.forEach(function(x){ out.set(x, p); p += x.length; });
+  return out;
+}
+
+function epIniciarBase(){
+  var B = EP_BASE;
+  if(B.iniciada) return;
+  B.iniciada = true;
+  var c = typeof window!=="undefined" ? window.claude : null;
+  if(!c || typeof c.use!=="function"){ B.estado = "local"; return; }
+  B.estado = "conectando";
+  c.use("db").then(function(db){
+    if(!db){ B.estado = "local"; epRedibujar(); return; }
+    B.db = db; B.estado = "compartida";
+    setTimeout(function(){ if(!B.listo){ B.error = "La base compartida está tardando en responder. Si sigue así, recargá la página."; epRedibujar(); } }, 10000);
+    db.collection("estprov").onSnapshot(function(snap){
+      var l = [];
+      (snap && snap.docs || []).forEach(function(d){ var e = epValido(d.id, d.data()); if(e) l.push(e); });
+      B.lista = l; B.listo = true; B.error = ""; epRedibujar();
+    }, function(err){ B.error = "Se perdió la conexión con la base compartida"+(err && err.code ? " ("+err.code+")" : "")+". Recargá la página."; epRedibujar(); });
+    // Las empresas son los encabezados de la plantilla madre de pagos: así «a quién va» se cruza igual que en las facturas.
+    db.collection("plantilla").onSnapshot(function(snap){
+      var l = [];
+      (snap && snap.docs || []).forEach(function(d){ var x = d.data(); var e = cbEmpresa(x && x.empresa); if(e && l.indexOf(e)===-1) l.push(e); });
+      B.empresas = l.sort(); epRedibujar();
+    }, function(){});
+  }, function(){ B.estado = "local"; epRedibujar(); });
+}
+function epRedibujar(){ if(STATE.view==="modulo6") renderModulo6(); }
+// Los bytes de un estado, comprobando tamaño y huella.
+function epTraer(e){ return trozosTraer(EP_BASE.db, "epartes", "estado", e); }
+// El ZIP de una empresa (o de todas, con empresa "") → se baja y, si se guardó, se anota en cada estado.
+function epBajarZip(empresa, lista, soloNuevos){
+  var B = EP_BASE, m = STATE.mod6;
+  var estados = lista.filter(function(e){ return !soloNuevos || !e.bajado; });
+  if(!estados.length) return Promise.resolve();
+  var rutas = epRutasZip(estados, B.empresas), archivos = [], fallas = [], i = 0;
+  m.bajando = empresa || "*"; epRedibujar();
+  function sig(){
+    if(i>=estados.length) return Promise.resolve();
+    var k = i++, e = estados[k];
+    return epTraer(e).then(function(u8){ archivos.push({ ruta:rutas[k], datos:u8, e:e }); },
+      function(x){ fallas.push(e.nombre+": "+(x && x.message || "no se pudo traer")); }).then(sig);
+  }
+  return sig().then(function(){
+    if(!archivos.length) return false;
+    return guardarArchivo(epNombreZip(empresa), epZip(archivos), "application/zip");
+  }).then(function(ok){
+    if(ok){ var ahora = Date.now(); archivos.forEach(function(a){ B.db.doc("estprov/"+a.e.id).update({ bajado:ahora }).catch(function(){}); }); }
+    if(fallas.length) avisar("Quedaron fuera del ZIP:\n\n· "+fallas.join("\n· "));
+  }).then(function(){ m.bajando = ""; epRedibujar(); });
+}
+// El saldo escrito a mano → número, o null si no es un número limpio. Puede ser cero o negativo (saldo a favor).
+function epSaldoDeTexto(v){
+  var t = String(v===null||v===undefined?"":v).replace(/\s/g,"").replace(/^B\/\.?/i,"").replace(/^\$/,""), neg = false;
+  if(/^\(.*\)$/.test(t)){ neg = true; t = t.slice(1, -1); }
+  if(t.charAt(0)==="-"){ neg = true; t = t.slice(1); }
+  var n = null;
+  if(/^\d+(\.\d{1,2})?$/.test(t)) n = parseFloat(t);
+  else if(/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t)) n = parseFloat(t.replace(/,/g,""));
+  else if(/^\d+,\d{1,2}$/.test(t)) n = parseFloat(t.replace(",","."));
+  return n===null ? null : (neg ? -n : n);
+}
+function epGuardarEdicion(e, campos){
+  var saldo = String(campos.saldo||"").trim(), s = null;
+  if(saldo){ s = epSaldoDeTexto(saldo); if(s===null) return avisar("El saldo no es un número: «"+saldo+"»."); }
+  if(campos.fecha && !epFechaValida(campos.fecha)) return avisar("La fecha no es válida.");
+  return EP_BASE.db.doc("estprov/"+e.id).update({ empresa:cbEmpresa(campos.empresa), proveedor:cbTexto(campos.proveedor, 80).toUpperCase(),
+    fecha:campos.fecha||"", saldo:saldo ? Math.round(s*100)/100 : null, editado:Date.now() })
+    .then(function(){ STATE.mod6.editando = ""; epRedibujar(); }, function(x){ avisar("No se pudo guardar: "+(x && (x.message||x.code) || "error")+"."); });
+}
+function epQuitar(e){
+  var B = EP_BASE, i = 0;
+  function sig(){ if(i>=e.partes) return Promise.resolve(); var k = i++; return B.db.doc("epartes/"+e.id+"-"+k).delete().then(sig, sig); }
+  return B.db.doc("estprov/"+e.id).delete().then(sig, function(x){ avisar("No se pudo quitar: "+(x && (x.message||x.code) || "error")+"."); });
+}
+function renderModulo6(){
+  var m = STATE.mod6, B = EP_BASE;
+  epIniciarBase();
+  var crumb = '<div class="crumb"><button id="backBtn6">← Menú</button><span>/</span><span>Estados de cuenta de proveedores</span></div>';
+  function soloAviso(titulo, texto){
+    app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">PROVEEDORES</span> '+esc(titulo)+'</h3><p class="desc">'+esc(texto)+'</p></div>';
+    document.getElementById("backBtn6").onclick = function(){ STATE.view="menu"; render(); };
+  }
+  if(B.estado==="local") return soloAviso("Solo dentro de claude.ai", "Los estados de cuenta que llegan por WhatsApp se guardan en la base compartida de la página, que existe solo cuando se abre dentro de claude.ai con tu cuenta.");
+  if(!B.listo) return soloAviso("Conectando con la base compartida…", B.error || "Un momento: se están trayendo los estados de cuenta.");
+  var grupos = epAgrupar(B.lista, B.empresas);
+  var nuevosTodos = B.lista.filter(function(e){ return !e.bajado; }).length;
+  var intro = '<div class="stage"><h3><span class="tag">PROVEEDORES</span> Estados de cuenta recibidos</h3>' +
+    '<p class="desc">Llegan solos desde el WhatsApp de la oficina (Excel o PDF). El ZIP trae una carpeta por empresa, sacada del encabezado del estado, y adentro una por proveedor: descomprimilo en tu carpeta de estados de cuenta. Lo leído del documento (proveedor, fecha de corte y saldo) se puede corregir con «Editar».</p>' +
+    (grupos.length ? '' : '<div class="empty-skip">Todavía no llegó ninguno.</div>') +
+    (grupos.length ? '<div class="pp-acciones">' +
+      (nuevosTodos && nuevosTodos<B.lista.length ? '<button class="btn-export ep-zip-todo" data-nuevos="1"'+(m.bajando?' disabled':'')+'>Todo lo nuevo ('+nuevosTodos+')</button> ' : '') +
+      '<button class="btn-run ep-zip-todo"'+(m.bajando?' disabled':'')+'>'+(m.bajando==="*"?'Armando el ZIP…':'Descargar todo (una carpeta por empresa)')+'</button></div>' : '') + '</div>';
+  var cuerpo = grupos.map(function(g, gi){
+    var nuevos = g.estados.filter(function(e){ return !e.bajado; }).length;
+    var cab = '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">' +
+      '<h3 style="margin:0">'+(g.empresa ? esc(g.empresa) : 'Sin empresa')+' <span class="cg-note">· '+g.estados.length+' estado'+(g.estados.length===1?'':'s')+(nuevos?' · '+nuevos+' sin bajar':'')+'</span></h3>' +
+      (g.empresa ? '<span>' +
+        (nuevos && nuevos<g.estados.length ? '<button class="btn-export ep-zip" data-g="'+gi+'" data-nuevos="1"'+(m.bajando?' disabled':'')+'>ZIP solo los nuevos ('+nuevos+')</button> ' : '') +
+        '<button class="btn-run ep-zip" data-g="'+gi+'"'+(m.bajando?' disabled':'')+'>'+(m.bajando===g.empresa?'Armando el ZIP…':'Descargar ZIP')+'</button></span>'
+        : '<span class="cg-note">El encabezado no nombra una empresa de la plantilla: en el ZIP van en una carpeta con el nombre del encabezado. Asignala con «Editar».</span>') +
+      '</div>';
+    var filas = g.estados.map(function(e){
+      if(m.editando===e.id){
+        return '<tr><td colspan="2"><div class="pp-filtros">' +
+          '<input class="cg-inp" id="epEmp" list="epEmpresas" placeholder="Empresa" value="'+esc(epEmpresaDe(e, B.empresas))+'">' +
+          '<input class="cg-inp" id="epProv" placeholder="Proveedor" value="'+esc(e.proveedor)+'">' +
+          '<input class="cg-inp" id="epFecha" type="date" value="'+esc(e.fecha)+'" style="flex:0 0 auto">' +
+          '<input class="cg-inp" id="epSaldo" placeholder="Saldo" value="'+(e.saldo===null?'':esc(String(e.saldo)))+'" style="flex:0 1 140px">' +
+          '<button class="btn-run ep-guardar" data-id="'+esc(e.id)+'">Guardar</button> <button class="btn-export ep-cancelar">Cancelar</button>' +
+          '</div></td></tr>';
+      }
+      return '<tr><td><b>'+(e.proveedor ? esc(e.proveedor) : '<span class="cg-note">proveedor sin leer</span>')+'</b>' +
+        ' <span class="cg-note">· corte '+(e.fecha ? esc(epFechaTexto(e.fecha)) : 'sin fecha')+' · saldo '+(e.saldo===null ? 'sin leer' : 'B/ '+fmt(e.saldo))+'</span>' +
+        (e.bajado ? ' <span class="cg-note" title="Ya salió en un ZIP">✓ bajado</span>' : '') +
+        '<div class="cg-note">'+esc(e.nombre)+' · '+e.tipo.toUpperCase()+' · '+cbTamTexto(e.tam)+(e.de?' · de '+esc(e.de):'')+(e.recibido?' · '+esc(e.recibido):'')+
+        (!g.empresa && e.cliente ? ' · dirigido a «'+esc(e.cliente)+'»' : '')+'</div>' +
+        (e.dudas.length ? '<div class="cg-note" style="color:var(--accent-purple)">⚠ '+e.dudas.map(esc).join(' · ')+'</div>' : '') + '</td>' +
+        '<td style="white-space:nowrap;text-align:right"><button class="btn-export ep-bajar" data-id="'+esc(e.id)+'">Descargar</button> ' +
+        '<button class="btn-export ep-editar" data-id="'+esc(e.id)+'">Editar</button> ' +
+        '<button class="btn-export ep-quitar" data-id="'+esc(e.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
+    }).join("");
+    return '<div class="stage">'+cab+'<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:8px"><tbody>'+filas+'</tbody></table></div></div>';
+  }).join("");
+  app.innerHTML = headerHtml() + crumb + (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') + intro + cuerpo +
+    '<datalist id="epEmpresas">'+B.empresas.map(function(e){ return '<option value="'+esc(e)+'">'; }).join("")+'</datalist>';
+  document.getElementById("backBtn6").onclick = function(){ STATE.view="menu"; render(); };
+  function porId(id){ return B.lista.filter(function(e){ return e.id===id; })[0]; }
+  app.querySelectorAll(".ep-zip").forEach(function(b){
+    b.onclick = function(){ var g = grupos[parseInt(b.getAttribute("data-g"),10)]; if(g && !m.bajando) epBajarZip(g.empresa, g.estados, b.getAttribute("data-nuevos")==="1"); };
+  });
+  app.querySelectorAll(".ep-zip-todo").forEach(function(b){
+    b.onclick = function(){ if(!m.bajando) epBajarZip("", B.lista, b.getAttribute("data-nuevos")==="1"); };
+  });
+  app.querySelectorAll(".ep-bajar").forEach(function(b){
+    b.onclick = function(){
+      var e = porId(b.getAttribute("data-id")); if(!e) return;
+      epTraer(e).then(function(u8){ return guardarArchivo(epRutasZip([e], B.empresas)[0].split("/").pop(), u8, EP_TIPOS[e.tipo]); },
+        function(x){ avisar("No se pudo traer «"+e.nombre+"»: "+(x && x.message || "error")+"."); });
+    };
+  });
+  app.querySelectorAll(".ep-editar").forEach(function(b){ b.onclick = function(){ m.editando = b.getAttribute("data-id"); epRedibujar(); }; });
+  app.querySelectorAll(".ep-cancelar").forEach(function(b){ b.onclick = function(){ m.editando = ""; epRedibujar(); }; });
+  app.querySelectorAll(".ep-guardar").forEach(function(b){
+    b.onclick = function(){
+      var e = porId(b.getAttribute("data-id")); if(!e) return;
+      function v(id){ var el = document.getElementById(id); return el ? el.value : ""; }
+      epGuardarEdicion(e, { empresa:v("epEmp"), proveedor:v("epProv"), fecha:v("epFecha"), saldo:v("epSaldo") });
+    };
+  });
+  app.querySelectorAll(".ep-quitar").forEach(function(b){
+    b.onclick = function(){
+      var e = porId(b.getAttribute("data-id")); if(!e) return;
+      confirmar("¿Quitar el estado de cuenta de «"+(e.proveedor||e.nombre)+"» para todo el equipo? Si ya lo bajaste, la copia de tu PC queda.").then(function(ok){ if(ok) epQuitar(e); });
+    };
+  });
+}
+
+/* ---- Registro de plantilla de pagos (Diba, 3-dic-2026) ----
+   En el bloque Pagos: quien paga sube acá todo el detalle de los pagos (la plantilla que se subió al banco, el
+   comprobante, el Excel con el desglose…) y todo eso se guarda en una carpeta «REGISTRO DE PLANTILLA DE PAGOS»
+   de la PC, con una subcarpeta por empresa. Igual que los estados de proveedores, la página no puede escribir en
+   una carpeta: guarda los archivos en la base (`regpagos/<id>` + trozos en `rgpartes/<id>-<n>`) y los baja en un
+   ZIP que ya trae esa carpeta adentro.
+   - No entra al respaldo de Supabase, a propósito: el registro es la carpeta de la PC. */
+var RG_CARPETA = "REGISTRO DE PLANTILLA DE PAGOS";
+var RG_TIPOS = { pdf:"application/pdf", xlsx:EP_TIPOS.xlsx, xls:EP_TIPOS.xls, csv:"text/csv", txt:"text/plain",
+                 png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg" };
+var RG_BANCOS = ["St. Georges", "Banistmo", "Otro"];
+var RG_BASE = { iniciada:false, estado:"", db:null, lista:[], empresas:[], listo:false, error:"" };
+function rgTipoDe(nombre){ var m = /\.([a-z0-9]{2,4})$/i.exec(String(nombre||"")); var t = m ? m[1].toLowerCase() : ""; return RG_TIPOS[t] ? t : ""; }
+function rgValido(id, x){
+  if(!x || typeof x!=="object" || !/^[a-z0-9-]{6,60}$/.test(String(id||""))) return null;
+  var nombre = cbTexto(x.nombre, 120), tipo = rgTipoDe(nombre);
+  if(!nombre || !tipo) return null;
+  var partes = x.partes, tam = x.tam;
+  if(typeof partes!=="number" || partes<1 || partes>200 || Math.floor(partes)!==partes) return null;
+  if(typeof tam!=="number" || tam<1 || tam>CB_MAX_BYTES) return null;
+  return { id:String(id), empresa:cbEmpresa(x.empresa), banco:RG_BANCOS.indexOf(x.banco)!==-1 ? x.banco : "",
+           fecha:epFechaValida(x.fecha) ? x.fecha : "", nombre:nombre, tipo:tipo, tam:tam, partes:partes,
+           gz:x.gz===true, sha:/^[0-9a-f]{64}$/.test(String(x.sha||"")) ? x.sha : "",
+           de:cbTexto(x.de, 60), nota:cbTexto(x.nota, 200), bajado:typeof x.bajado==="number" ? x.bajado : 0, ts:typeof x.ts==="number" ? x.ts : 0 };
+}
+// Por empresa (alfabético) y, dentro, del más reciente al más viejo.
+function rgAgrupar(lista){
+  var g = {};
+  lista.forEach(function(e){ var k = e.empresa || ""; (g[k] = g[k] || { empresa:k, registros:[] }).registros.push(e); });
+  return Object.keys(g).sort(function(a, b){ return a===b ? 0 : !a ? 1 : !b ? -1 : a<b ? -1 : 1; }).map(function(k){
+    g[k].registros.sort(function(a, b){ return (b.fecha||"").localeCompare(a.fecha||"") || b.ts-a.ts; });
+    return g[k];
+  });
+}
+// «REGISTRO DE PLANTILLA DE PAGOS/BLVD/2026-12-03 St. Georges - pago proveedores STG BLVD.txt».
+function rgRutasZip(registros){
+  var usadas = {};
+  return registros.map(function(e){
+    var nom = epNombreSeguro(e.nombre.replace(/\.[^.]+$/, ""), "archivo");
+    var base = RG_CARPETA+"/"+epNombreSeguro(e.empresa, "SIN EMPRESA")+"/"+(e.fecha || "sin fecha")+(e.banco ? " "+e.banco : "")+" - "+nom;
+    var ruta = base+"."+e.tipo, n = 1;
+    while(usadas[ruta.toUpperCase()]){ n++; ruta = base+" ("+n+")."+e.tipo; }
+    usadas[ruta.toUpperCase()] = true;
+    return ruta;
+  });
+}
+function rgNombreZip(empresa, hoy){
+  var d = hoy || new Date();
+  return RG_CARPETA+(empresa ? " "+epNombreSeguro(empresa) : "")+" "+d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3)+"-"+d.getFullYear()+".zip";
+}
+function rgHoy(){ var d = new Date(), m = d.getMonth()+1, x = d.getDate(); return d.getFullYear()+"-"+(m<10?"0":"")+m+"-"+(x<10?"0":"")+x; }
+
+function rgIniciarBase(){
+  var B = RG_BASE;
+  if(B.iniciada) return;
+  B.iniciada = true;
+  var c = typeof window!=="undefined" ? window.claude : null;
+  if(!c || typeof c.use!=="function"){ B.estado = "local"; return; }
+  B.estado = "conectando";
+  c.use("db").then(function(db){
+    if(!db){ B.estado = "local"; rgRedibujar(); return; }
+    B.db = db; B.estado = "compartida";
+    setTimeout(function(){ if(!B.listo){ B.error = "La base compartida está tardando en responder. Si sigue así, recargá la página."; rgRedibujar(); } }, 10000);
+    db.collection("regpagos").onSnapshot(function(snap){
+      var l = [];
+      (snap && snap.docs || []).forEach(function(d){ var e = rgValido(d.id, d.data()); if(e) l.push(e); });
+      B.lista = l; B.listo = true; B.error = ""; rgRedibujar();
+    }, function(err){ B.error = "Se perdió la conexión con la base compartida"+(err && err.code ? " ("+err.code+")" : "")+". Recargá la página."; rgRedibujar(); });
+    db.collection("plantilla").onSnapshot(function(snap){
+      var l = [];
+      (snap && snap.docs || []).forEach(function(d){ var x = d.data(); var e = cbEmpresa(x && x.empresa); if(e && l.indexOf(e)===-1) l.push(e); });
+      B.empresas = l.sort(); rgRedibujar();
+    }, function(){});
+  }, function(){ B.estado = "local"; rgRedibujar(); });
+}
+function rgRedibujar(){ if(STATE.view==="modulo7") renderModulo7(); }
+// Los bytes de un archivo guardado en trozos, comprobando tamaño y huella. `campo` es el que nombra al padre.
+function trozosTraer(db, coleccion, campo, e){
+  var trozos = [], i = 0;
+  function sig(){
+    if(i>=e.partes) return Promise.resolve();
+    var k = i++;
+    return db.doc(coleccion+"/"+e.id+"-"+k).get().then(function(d){
+      var x = d && d.exists ? d.data() : null;
+      if(!x || typeof x.b64!=="string" || x[campo]!==e.id || x.n!==k) throw new Error("falta el trozo "+(k+1)+" de "+e.partes);
+      trozos.push(x.b64);
+    }).then(sig);
+  }
+  return sig().then(function(){ return cbDescomprimir(cbDeBase64(trozos.join("")), e.gz); }).then(function(u8){
+    if(u8.length!==e.tam) throw new Error("llegó incompleto");
+    return cbHuella(u8).then(function(h){
+      if(e.sha && h && h!==e.sha) throw new Error("no llegó igual al que se guardó (la huella no coincide)");
+      return u8;
+    });
+  });
+}
+// Sube un archivo: primero los trozos, al final el documento, para que nadie vea uno a medias.
+function rgSubir(archivo, datos){
+  var B = RG_BASE, id = cbId(), u8 = archivo.bytes;
+  return Promise.all([cbHuella(u8), cbComprimir(u8)]).then(function(r){
+    var partes = cbPartir(cbABase64(r[1].datos)), i = 0;
+    function sig(){
+      if(i>=partes.length) return Promise.resolve();
+      var n = i++;
+      return B.db.doc("rgpartes/"+id+"-"+n).set({ registro:id, n:n, b64:partes[n] }).then(sig);
+    }
+    return sig().then(function(){
+      return B.db.doc("regpagos/"+id).set({ empresa:datos.empresa, banco:datos.banco, fecha:datos.fecha, nombre:cbTexto(archivo.nombre, 120),
+        tam:u8.length, partes:partes.length, gz:r[1].gz, sha:r[0], de:datos.de, nota:datos.nota, ts:Date.now() });
+    });
+  }).catch(function(e){
+    var i = 0; function borrar(){ if(i>=200) return Promise.resolve(); var k = i++; return B.db.doc("rgpartes/"+id+"-"+k).delete().then(borrar, function(){}); }
+    borrar();
+    throw e;
+  });
+}
+function rgGuardarTodos(){
+  var m = STATE.mod7, f = m.form;
+  var empresa = cbEmpresa(f.empresa);
+  if(!f.archivos.length){ m.error = "Elegí los archivos."; return rgRedibujar(); }
+  if(!empresa){ m.error = "Escribí de qué empresa son."; return rgRedibujar(); }
+  if(!epFechaValida(f.fecha)){ m.error = "Elegí la fecha del pago."; return rgRedibujar(); }
+  var datos = { empresa:empresa, banco:RG_BANCOS.indexOf(f.banco)!==-1 ? f.banco : "", fecha:f.fecha, de:cbTexto(m.de, 60), nota:cbTexto(f.nota, 200) };
+  var lista = f.archivos.slice(), hechos = [], fallas = [], i = 0;
+  m.guardando = true; m.error = ""; m.ok = ""; rgRedibujar();
+  function sig(){
+    if(i>=lista.length) return Promise.resolve();
+    var a = lista[i++];
+    return rgSubir(a, datos).then(function(){ hechos.push(a.nombre); }, function(e){
+      fallas.push(a.nombre+": "+(e && (e.code==="quota_exceeded" ? "la base está llena" : e.code==="invalid_argument" ? "tu cuenta no tiene permiso para escribir en esta página (pedí acceso de colaborador)" : (e.message||e.code)) || "error"));
+    }).then(sig);
+  }
+  return sig().then(function(){
+    m.guardando = false;
+    if(hechos.length){ m.ok = "Guardado"+(hechos.length===1?"":"s")+" en "+empresa+": "+hechos.join(", ")+"."; f.archivos = []; f.nota = ""; }
+    if(fallas.length) m.error = "No se guardaron: "+fallas.join(" · ");
+    rgRedibujar();
+  });
+}
+function rgBajarZip(empresa, lista, soloNuevos){
+  var B = RG_BASE, m = STATE.mod7;
+  var regs = lista.filter(function(e){ return !soloNuevos || !e.bajado; });
+  if(!regs.length) return Promise.resolve();
+  var rutas = rgRutasZip(regs), archivos = [], fallas = [], i = 0;
+  m.bajando = empresa || "*"; rgRedibujar();
+  function sig(){
+    if(i>=regs.length) return Promise.resolve();
+    var k = i++, e = regs[k];
+    return trozosTraer(B.db, "rgpartes", "registro", e).then(function(u8){ archivos.push({ ruta:rutas[k], datos:u8, e:e }); },
+      function(x){ fallas.push(e.nombre+": "+(x && x.message || "no se pudo traer")); }).then(sig);
+  }
+  return sig().then(function(){
+    if(!archivos.length) return false;
+    return guardarArchivo(rgNombreZip(empresa), epZip(archivos), "application/zip");
+  }).then(function(ok){
+    if(ok){ var ahora = Date.now(); archivos.forEach(function(a){ B.db.doc("regpagos/"+a.e.id).update({ bajado:ahora }).catch(function(){}); }); }
+    if(fallas.length) avisar("Quedaron fuera del ZIP:\n\n· "+fallas.join("\n· "));
+  }).then(function(){ m.bajando = ""; rgRedibujar(); });
+}
+function rgQuitar(e){
+  var B = RG_BASE, i = 0;
+  function sig(){ if(i>=e.partes) return Promise.resolve(); var k = i++; return B.db.doc("rgpartes/"+e.id+"-"+k).delete().then(sig, sig); }
+  return B.db.doc("regpagos/"+e.id).delete().then(sig, function(x){ avisar("No se pudo quitar: "+(x && (x.message||x.code) || "error")+"."); });
+}
+function renderModulo7(){
+  var m = STATE.mod7, B = RG_BASE, f = m.form;
+  if(!f.fecha) f.fecha = rgHoy();
+  if(!m.de) m.de = cbTexto(leerPrefs().conciliacionDe, 60);
+  rgIniciarBase();
+  var crumb = '<div class="crumb"><button id="backBtn7">← Menú</button><span>/</span><span>Registro de plantilla de pagos</span></div>';
+  function soloAviso(titulo, texto){
+    app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">REGISTRO</span> '+esc(titulo)+'</h3><p class="desc">'+esc(texto)+'</p></div>';
+    document.getElementById("backBtn7").onclick = function(){ STATE.view="menu"; render(); };
+  }
+  if(B.estado==="local") return soloAviso("Solo dentro de claude.ai", "El registro se guarda en la base compartida de la página, que existe solo cuando se abre dentro de claude.ai con tu cuenta.");
+  if(!B.listo) return soloAviso("Conectando con la base compartida…", B.error || "Un momento: se está trayendo el registro.");
+  var subir =
+    '<div class="stage"><h3><span class="tag">GUARDAR</span> Detalle de un pago</h3>' +
+    '<p class="desc">Subí todo lo del pago: la plantilla que se subió al banco, el comprobante, el Excel con el detalle. Queda guardado por empresa y se baja en un ZIP con la carpeta «'+esc(RG_CARPETA)+'» adentro.</p>' +
+    (m.error ? '<div class="pp-error">'+esc(m.error)+'</div>' : '') +
+    (m.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(m.ok)+'</div>' : '') +
+    '<div class="pp-filtros">' +
+      '<label class="btn-export" style="cursor:pointer">'+(f.archivos.length ? 'Cambiar archivos' : 'Elegir archivos')+'<input type="file" id="rgFile" multiple accept=".pdf,.xlsx,.xls,.csv,.txt,.png,.jpg,.jpeg" style="display:none"></label>' +
+      (f.archivos.length ? '<span class="cg-note" style="align-self:center">'+f.archivos.map(function(a){ return esc(a.nombre)+' · '+cbTamTexto(a.bytes.length); }).join(" · ")+'</span>' : '') +
+    '</div>' +
+    '<div class="pp-filtros">' +
+      '<input class="cg-inp" id="rgEmpresa" list="rgEmpresas" placeholder="Empresa (ej. BLVD)" value="'+esc(f.empresa)+'">' +
+      '<datalist id="rgEmpresas">'+B.empresas.map(function(e){ return '<option value="'+esc(e)+'">'; }).join("")+'</datalist>' +
+      '<select class="cg-inp" id="rgBanco" style="flex:0 1 180px"><option value="">— Banco —</option>'+RG_BANCOS.map(function(b){ return '<option'+(f.banco===b?' selected':'')+'>'+esc(b)+'</option>'; }).join("")+'</select>' +
+      '<input class="cg-inp" id="rgFecha" type="date" value="'+esc(f.fecha)+'" style="flex:0 0 auto">' +
+    '</div>' +
+    '<div class="pp-filtros">' +
+      '<input class="cg-inp" id="rgDe" placeholder="Tu nombre" value="'+esc(m.de)+'" style="flex:0 1 220px;min-width:160px">' +
+      '<input class="cg-inp" id="rgNota" placeholder="Nota (opcional)" value="'+esc(f.nota)+'">' +
+      '<button class="btn-run" id="rgGuardar"'+(m.guardando||!f.archivos.length?' disabled':'')+'>'+(m.guardando?'Guardando…':'Guardar')+'</button>' +
+    '</div></div>';
+  var grupos = rgAgrupar(B.lista), nuevosTodos = B.lista.filter(function(e){ return !e.bajado; }).length;
+  var guardados = '<div class="stage"><h3><span class="tag">GUARDADOS</span> Registro por empresa</h3>' +
+    (grupos.length ? '<div class="pp-acciones">' +
+      (nuevosTodos && nuevosTodos<B.lista.length ? '<button class="btn-export rg-zip-todo" data-nuevos="1"'+(m.bajando?' disabled':'')+'>Todo lo nuevo ('+nuevosTodos+')</button> ' : '') +
+      '<button class="btn-run rg-zip-todo"'+(m.bajando?' disabled':'')+'>'+(m.bajando==="*"?'Armando el ZIP…':'Descargar todo')+'</button></div>'
+      : '<div class="empty-skip">Todavía no se guardó nada.</div>') +
+    grupos.map(function(g, gi){
+      var nuevos = g.registros.filter(function(e){ return !e.bajado; }).length;
+      return '<div style="border-top:1px solid var(--line);padding:12px 0">' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">' +
+          '<b>'+(g.empresa ? esc(g.empresa) : 'Sin empresa')+' <span class="cg-note">· '+g.registros.length+' archivo'+(g.registros.length===1?'':'s')+(nuevos?' · '+nuevos+' sin bajar':'')+'</span></b>' +
+          '<span>'+(nuevos && nuevos<g.registros.length ? '<button class="btn-export rg-zip" data-g="'+gi+'" data-nuevos="1"'+(m.bajando?' disabled':'')+'>Solo los nuevos ('+nuevos+')</button> ' : '') +
+          '<button class="btn-export rg-zip" data-g="'+gi+'"'+(m.bajando?' disabled':'')+'>'+(m.bajando===g.empresa && g.empresa?'Armando el ZIP…':'ZIP de la empresa')+'</button></span>' +
+        '</div>' +
+        '<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:8px"><tbody>' +
+        g.registros.map(function(e){
+          return '<tr><td><b>'+esc(e.nombre)+'</b>'+(e.bajado ? ' <span class="cg-note">✓ bajado</span>' : '') +
+            '<div class="cg-note">'+(e.fecha ? esc(epFechaTexto(e.fecha)) : 'sin fecha')+(e.banco?' · '+esc(e.banco):'')+' · '+cbTamTexto(e.tam)+(e.de?' · de '+esc(e.de):'')+'</div>' +
+            (e.nota ? '<div class="cg-note">'+esc(e.nota)+'</div>' : '')+'</td>' +
+            '<td style="white-space:nowrap;text-align:right"><button class="btn-export rg-bajar" data-id="'+esc(e.id)+'">Descargar</button> ' +
+            '<button class="btn-export rg-quitar" data-id="'+esc(e.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
+        }).join("") + '</tbody></table></div></div>';
+    }).join("") + '</div>';
+  app.innerHTML = headerHtml() + crumb + (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') + subir + guardados;
+  document.getElementById("backBtn7").onclick = function(){ STATE.view="menu"; render(); };
+  var inp = document.getElementById("rgFile");
+  if(inp) inp.addEventListener("change", function(ev){
+    var files = Array.prototype.slice.call(ev.target.files || []), leidos = [], malos = [];
+    if(!files.length) return;
+    var pend = files.length;
+    files.forEach(function(file){
+      if(!rgTipoDe(file.name)){ malos.push(file.name+" (tipo no admitido)"); if(--pend===0) listo(); return; }
+      if(file.size>CB_MAX_BYTES){ malos.push(file.name+" (pesa "+cbTamTexto(file.size)+", el tope es "+cbTamTexto(CB_MAX_BYTES)+")"); if(--pend===0) listo(); return; }
+      var rd = new FileReader();
+      rd.onload = function(x){ leidos.push({ nombre:file.name, bytes:new Uint8Array(x.target.result) }); if(--pend===0) listo(); };
+      rd.onerror = function(){ malos.push(file.name+" (no se pudo leer)"); if(--pend===0) listo(); };
+      rd.readAsArrayBuffer(file);
+    });
+    function listo(){ f.archivos = leidos; m.ok = ""; m.error = malos.length ? "No se tomaron: "+malos.join(" · ") : ""; rgRedibujar(); }
+  });
+  [["rgEmpresa","empresa"],["rgBanco","banco"],["rgFecha","fecha"],["rgNota","nota"]].forEach(function(p){
+    var el = document.getElementById(p[0]);
+    if(el) el.addEventListener("change", function(){ f[p[1]] = el.value; });
+  });
+  var de = document.getElementById("rgDe");
+  if(de) de.addEventListener("change", function(){ m.de = cbTexto(de.value, 60); guardarPref("conciliacionDe", m.de); });
+  var btn = document.getElementById("rgGuardar");
+  if(btn) btn.onclick = function(){
+    ["rgEmpresa","rgBanco","rgFecha","rgNota"].forEach(function(id, i){ var el = document.getElementById(id); if(el) f[["empresa","banco","fecha","nota"][i]] = el.value; });
+    if(!m.guardando) rgGuardarTodos();
+  };
+  function porId(id){ return B.lista.filter(function(e){ return e.id===id; })[0]; }
+  app.querySelectorAll(".rg-zip").forEach(function(b){
+    b.onclick = function(){ var g = grupos[parseInt(b.getAttribute("data-g"),10)]; if(g && !m.bajando) rgBajarZip(g.empresa, g.registros, b.getAttribute("data-nuevos")==="1"); };
+  });
+  app.querySelectorAll(".rg-zip-todo").forEach(function(b){
+    b.onclick = function(){ if(!m.bajando) rgBajarZip("", B.lista, b.getAttribute("data-nuevos")==="1"); };
+  });
+  app.querySelectorAll(".rg-bajar").forEach(function(b){
+    b.onclick = function(){
+      var e = porId(b.getAttribute("data-id")); if(!e) return;
+      trozosTraer(B.db, "rgpartes", "registro", e).then(function(u8){ return guardarArchivo(e.nombre, u8, RG_TIPOS[e.tipo]); },
+        function(x){ avisar("No se pudo traer «"+e.nombre+"»: "+(x && x.message || "error")+"."); });
+    };
+  });
+  app.querySelectorAll(".rg-quitar").forEach(function(b){
+    b.onclick = function(){
+      var e = porId(b.getAttribute("data-id")); if(!e) return;
+      confirmar("¿Quitar «"+e.nombre+"» del registro de "+(e.empresa||"sin empresa")+", para todo el equipo? Si ya lo bajaste, la copia de tu PC queda.").then(function(ok){ if(ok) rgQuitar(e); });
+    };
+  });
+}
+
 /* ---- Alertas a Monday: lo que el banco movió y el CONIX no registró ----
    Pedido de Diba (1-dic-2026): el equipo manda los estados de cuenta (Módulo 3), ella concilia en el Módulo 1
    y cada movimiento del estado de cuenta que NO está en el diario del banco (Paso 3, «no aparece registrado en
@@ -11392,6 +11927,8 @@ function render(){
   if(STATE.view==="modulo3") return renderModulo3();
   if(STATE.view==="modulo4") return renderModulo4();
   if(STATE.view==="modulo5") return renderModulo5();
+  if(STATE.view==="modulo6") return renderModulo6();
+  if(STATE.view==="modulo7") return renderModulo7();
 }
 
 function headerHtml(){
@@ -11445,7 +11982,19 @@ function renderMenu(){
     {id:"modulo5", nombre:"Plantilla de pagos Banistmo",
       desc:"Arma el archivo .csv que se sube a Banistmo para pagar las retenciones de planilla de cada empresa, por quincena, a partir de la plantilla de retenciones.",
       enabled:true, icon:"🏦", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
-      tagText:"retenciones .csv", action:"Abrir"}
+      tagText:"retenciones .csv", action:"Abrir"},
+    // Diba (2-dic-2026): los estados de cuenta de PROVEEDORES que llegan por WhatsApp, para cotejar con la
+    // cuenta por pagar del CONIX. Se bajan en un ZIP por empresa para la carpeta de esa empresa en la PC.
+    // Diba (3-dic-2026): el detalle de cada pago (plantilla del banco, comprobante, Excel), guardado por empresa
+    // y bajado en un ZIP con la carpeta «REGISTRO DE PLANTILLA DE PAGOS».
+    {id:"modulo7", nombre:"Registro de plantilla de pagos",
+      desc:"Subí el detalle de cada pago —la plantilla que se subió al banco, el comprobante, el Excel— y bajalo en la carpeta «Registro de plantilla de pagos», una subcarpeta por empresa.",
+      enabled:true, icon:"🗂️", iconBg:"var(--brand-lighter)", tag:TAG_REVISION,
+      tagText:"cualquier archivo", action:"Abrir"},
+    {id:"modulo6", nombre:"Estados de cuenta de proveedores",
+      desc:"Los estados de cuenta que mandan los proveedores por WhatsApp, por empresa y proveedor, con fecha de corte y saldo. Se bajan en un ZIP por empresa.",
+      enabled:true, icon:"📂", iconBg:"var(--accent-green-bg)", tag:TAG_REVISION,
+      tagText:"Excel y PDF", action:"Abrir"}
   ];
   // El menú en bloques (Diba, 2-dic-2026): Conciliaciones, Pagos, Estados de cuenta y Facturas (vacío por ahora).
   var porId = {}; mods.forEach(function(m){ porId[m.id] = m; });
@@ -11462,9 +12011,9 @@ function renderMenu(){
   });
 }
 var MENU_BLOQUES = [
-  { titulo:"Conciliaciones", modulos:["modulo1", "modulo2"] },
-  { titulo:"Pagos", modulos:["modulo4", "modulo5"] },
-  { titulo:"Estados de cuenta", modulos:["modulo3"] },
+  { titulo:"Conciliaciones", modulos:["modulo1", "modulo2", "modulo3"] },
+  { titulo:"Pagos", modulos:["modulo4", "modulo5", "modulo7"] },
+  { titulo:"Estados de cuenta", modulos:["modulo6"] },
   { titulo:"Facturas", modulos:[], vacio:"En preparación." }
 ];
 function tarjetaModulo(m){

@@ -7638,6 +7638,84 @@ test("monday: la planilla va a «Registro de planillas» de su quincena, con su 
   eq(mdCuerpoPlanilla("Planilla <x>", "a & b"), "<b>Planilla &lt;x&gt;</b><br>a &amp; b");
 });
 
+test("estados de proveedores: lo que llega de la base se filtra y se agrupa por empresa", () => {
+  const ok = { tipo:"pdf", partes:1, tam:1000, nombre:"estado.pdf", proveedor:"Distribuidora X", cliente:"SHOPPING CENTER BUILDING, S.A.",
+               fecha:"2026-11-30", saldo:1234.567, sha:"a".repeat(64), gz:true, dudas:["saldo borroso"] };
+  const e = epValido("wa-50765518362-400", ok);
+  eq(e.proveedor, "DISTRIBUIDORA X");
+  eq(e.saldo, 1234.57);
+  eq(epValido("wa-1-2", Object.assign({}, ok, { tipo:"exe" })), null, "tipo de archivo desconocido");
+  eq(epValido("wa-1-2", Object.assign({}, ok, { partes:0 })), null);
+  eq(epValido("../x", ok), null, "id con forma rara");
+  eq(epValido("wa-1-2", Object.assign({}, ok, { fecha:"2026-13-01" })).fecha, "", "fecha imposible se descarta");
+  // La empresa sale de «a quién va», con la razón social, como en las facturas.
+  eq(epEmpresaDe(e, ["SHOPPING", "BLVD"]), "SHOPPING");
+  eq(epEmpresaDe(epValido("wa-1-3", Object.assign({}, ok, { cliente:"Fulano" })), ["SHOPPING"]), "", "sin empresa clara no se elige");
+  eq(epEmpresaDe(epValido("wa-1-4", Object.assign({}, ok, { empresa:"blvd" })), ["SHOPPING"]), "BLVD", "lo escrito a mano gana");
+  const g = epAgrupar([e, epValido("wa-1-3", Object.assign({}, ok, { cliente:"Fulano" }))], ["SHOPPING"]);
+  eq(g.map(x => x.empresa).join("|"), "|SHOPPING", "los sin empresa van primero");
+});
+test("estados de proveedores: el ZIP va por proveedor y se abre bien", () => {
+  eq(epNombreSeguro('A/B: "C"?.'), "A B C");
+  // Una carpeta por empresa, por lo que dice el encabezado (Diba, 2-dic-2026), y adentro una por proveedor.
+  const est = [{ proveedor:"ABC", fecha:"2026-11-30", tipo:"pdf", cliente:"Shoping Center Building, S.A.", empresa:"" },
+               { proveedor:"ABC", fecha:"2026-11-30", tipo:"pdf", cliente:"SHOPPING CENTER BUILDING", empresa:"" },
+               { proveedor:"", fecha:"", tipo:"xlsx", cliente:"Inversiones Fulano, S.A.", empresa:"" },
+               { proveedor:"XYZ", fecha:"2026-11-15", tipo:"pdf", cliente:"", empresa:"" }];
+  eq(epRutasZip(est, ["SHOPPING", "BLVD"]).join("|"),
+    "SHOPPING/ABC/2026-11-30 ABC.pdf|SHOPPING/ABC/2026-11-30 ABC (2).pdf|INVERSIONES FULANO, S.A/PROVEEDOR SIN NOMBRE/sin fecha PROVEEDOR SIN NOMBRE.xlsx|SIN EMPRESA/XYZ/2026-11-15 XYZ.pdf");
+  eq(epNombreZip("SHOPPING", new Date(2026, 11, 2)), "ESTADOS DE CUENTA SHOPPING 2-dic-2026.zip");
+  eq(epNombreZip("", new Date(2026, 11, 2)), "ESTADOS DE CUENTA 2-dic-2026.zip", "el de todas las empresas");
+  eq(epCrc32(Buffer.from("123456789")), 0xCBF43926, "CRC-32 estándar");
+  const zip = epZip([{ ruta:"PEÑA/a.txt", datos:Buffer.from("hola") }, { ruta:"B/b.txt", datos:Buffer.from("chau!") }], new Date(2026, 11, 2, 10, 0, 0));
+  const cfb = XLSX.CFB.read(Buffer.from(zip), { type:"buffer" });
+  // SheetJS no mira la marca UTF-8 del nombre (bit 11) y lo lee como latin1; Windows y Python sí la miran.
+  const nombres = cfb.FullPaths.filter(p => /\.txt$/.test(p)).map(p => Buffer.from(p.replace(/^[^/]*\//, ""), "latin1").toString("utf8")).sort();
+  eq(nombres.join("|"), "B/b.txt|PEÑA/a.txt");
+  eq(Buffer.from(cfb.FileIndex[cfb.FullPaths.findIndex(p => /\/B\/b\.txt$/.test(p))].content).toString(), "chau!");
+  eq(zip[7] & 0x08, 0x08, "bit 11 de la marca general: nombres en UTF-8");
+  eq(epSaldoDeTexto("1,234.50"), 1234.5);
+  eq(epSaldoDeTexto("-20,00"), -20);
+  eq(epSaldoDeTexto("(15.10)"), -15.1);
+  eq(epSaldoDeTexto("0"), 0, "saldo cero vale");
+  eq(epSaldoDeTexto("15 aprox"), null);
+});
+test("menú: los estados de proveedores en su bloque y el buzón bancario en Conciliaciones", () => {
+  eq(MENU_BLOQUES.map(b => b.titulo + ":" + b.modulos.join(",")).join(" | "),
+    "Conciliaciones:modulo1,modulo2,modulo3 | Pagos:modulo4,modulo5,modulo7 | Estados de cuenta:modulo6 | Facturas:");
+});
+
+test("registro de plantilla de pagos: una carpeta con ese nombre y una subcarpeta por empresa", () => {
+  eq(rgTipoDe("pago proveedores STG BLVD.TXT"), "txt");
+  eq(rgTipoDe("virus.exe"), "", "tipo no admitido");
+  const ok = { empresa:"blvd", banco:"St. Georges", fecha:"2026-12-03", nombre:"pago proveedores STG BLVD 3 de diciembre 2026.txt", tam:500, partes:1, sha:"b".repeat(64), gz:true };
+  const r = rgValido("abc123-x", ok);
+  eq(r.empresa, "BLVD"); eq(r.tipo, "txt");
+  eq(rgValido("abc123-x", Object.assign({}, ok, { nombre:"x.exe" })), null);
+  eq(rgValido("abc123-x", Object.assign({}, ok, { banco:"Otro banco raro" })).banco, "", "banco desconocido no se muestra");
+  const regs = [r, Object.assign({}, r, { id:"b", banco:"" }), Object.assign({}, r, { id:"c", empresa:"", fecha:"", nombre:"comprobante.pdf", tipo:"pdf" })];
+  eq(rgRutasZip(regs).join("|"),
+    "REGISTRO DE PLANTILLA DE PAGOS/BLVD/2026-12-03 St. Georges - pago proveedores STG BLVD 3 de diciembre 2026.txt|" +
+    "REGISTRO DE PLANTILLA DE PAGOS/BLVD/2026-12-03 - pago proveedores STG BLVD 3 de diciembre 2026.txt|" +
+    "REGISTRO DE PLANTILLA DE PAGOS/SIN EMPRESA/sin fecha St. Georges - comprobante.pdf");
+  eq(rgNombreZip("", new Date(2026, 11, 3)), "REGISTRO DE PLANTILLA DE PAGOS 3-dic-2026.zip");
+  eq(rgNombreZip("BLVD", new Date(2026, 11, 3)), "REGISTRO DE PLANTILLA DE PAGOS BLVD 3-dic-2026.zip");
+  eq(rgAgrupar(regs).map(g => g.empresa + ":" + g.registros.length).join("|"), "BLVD:2|:1", "sin empresa al final");
+});
+asincronas = asincronas.then(() => {
+  // Lo que se guarda en trozos vuelve igual, y un trozo de otro archivo no se acepta.
+  const docs = {};
+  const db = { doc: k => ({ set: v => { docs[k] = v; return Promise.resolve(); }, get: () => Promise.resolve({ exists: !!docs[k], data: () => docs[k] }) }) };
+  const u8 = new Uint8Array(500000).map((_, i) => (i * 7) % 256);
+  const b64 = cbABase64(u8), partes = cbPartir(b64);
+  partes.forEach((p, n) => { docs["rgpartes/xyz123-" + n] = { registro:"xyz123", n, b64:p }; });
+  return cbHuella(u8).then(sha => trozosTraer(db, "rgpartes", "registro", { id:"xyz123", partes:partes.length, gz:false, tam:u8.length, sha }))
+    .then(back => test("registro de pagos: lo guardado en trozos vuelve igual", () => { eq(back.length, u8.length); eq(back[123456], u8[123456]); }))
+    .then(() => { docs["rgpartes/xyz123-1"].registro = "otro"; return trozosTraer(db, "rgpartes", "registro", { id:"xyz123", partes:partes.length, gz:false, tam:u8.length, sha:"" }); })
+    .then(() => test("registro de pagos: un trozo ajeno se rechaza", () => eq("aceptado", "rechazado")),
+          e => test("registro de pagos: un trozo ajeno se rechaza", () => eq(/falta el trozo 2/.test(e.message), true)));
+});
+
 /* --- resumen --- */
 asincronas.then(() => {
   console.log("\n" + "=".repeat(52));
