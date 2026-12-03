@@ -320,6 +320,13 @@ Arma el `.csv` que se sube a la banca en línea de **Banistmo**. Diba (26-nov-20
 - La de **Shopping Center Building** (II nov, 42 empleados, neto 10,978.83) dio 11 líneas de retenciones por 1,010.80 y 30 salarios por 8,157.23; quedaron pendientes 12 salarios sin cuenta en la plantilla de colaboradores, Maickol Valdez (Banistmo) y Marilyn Aviles (Banco General), que no están en la plantilla general.
 - La SOLDEMI real dio: Banco Nacional 77.66 (cruzado), Shopping Center 20, Son Import 15, Shopping Market 52.40 (36.55 + 15.85) — 165.06 en 4 líneas —, Banco General 40.48 pendiente por no estar en la plantilla, I.S.R. 10 y dos préstamos internos (10 y 20) sin pagar.
 
+**El décimo tercer mes** (`L.tipo = "decimo"`, `rpValidarDecimo`), pedido de Diba (3-dic-2026). Llega en PDF por el mismo WhatsApp (BOUTI, BLVD, Shopping Market, Shopping Center y Soldemi, tercera partida: 15-ago al 15-dic-2026) y la tarea lo saltaba porque no dice «INFORME DE PLANILLA». Va en `planillas` como una planilla más, con su propia forma: por empleado `{nombre, meses[], total, bruto, ss, neto}` y `totales {total, bruto, ss, neto}`.
+
+- **No cuadra al centavo, y no es un error de lectura**: el Excel trabaja sin redondear, así que lo impreso dice `26.17 − 1.90 = 24.28` y el pie de BOUTI 4,286.43 cuando las filas suman 4,286.45. Cada fila se prueba tres veces —meses = TOTAL, TOTAL/12 = bruto, bruto − S.S. = neto— con un centavo de holgura, y el pie con medio centavo por fila. Un número mal leído rompe al menos una de las tres.
+- **Se paga el neto impreso de cada fila**, en el archivo de salarios de Banistmo: descripción `XIII MES DICIEMBRE 2026`, nombre `XIII MES DE BOUTI DIC 3.csv`. Sin deducciones, no hay archivo de retenciones.
+- No se confunde con la planilla de la misma empresa y fecha: la huella y el sufijo llevan el tipo. En la PC: `PLANILLAS/<EMPRESA>/2026-12-15 XIII MES <EMPRESA>.pdf`.
+- El de **Shopping Center** del 3-dic-2026 vino **sin las columnas S.S. y neto**: no se cargó, falta que lo manden completo.
+
 **Pendientes del módulo 5** (al 1-dic-2026, con las planillas de la II quincena de noviembre):
 
 - **64 salarios sin cuenta** en la plantilla de colaboradores (B/ 13,935.33): BLVD 8, BOUTI 5, Petty 2, Shopping 12, Panafruit 37 (tres planillas). Falta la cuenta de Banistmo o marcarlos «Pago por cheque». Se le mandó a Diba el Excel «cuentas que faltan» para completar.

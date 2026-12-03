@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.03e";
+var APP_VERSION = "2026.12.03f";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -9803,6 +9803,7 @@ function rpCentavos(v){ var n = Number(v); return isFinite(n) ? Math.round(n*100
 function rpValidarPlanilla(L){
   var err = [];
   if(!L || typeof L!=="object") return ["La planilla no se pudo leer."];
+  if(L.tipo==="decimo") return rpValidarDecimo(L);
   if(!rpEmpresaDeEncabezado(L.empresa)) err.push("No se leyó el nombre de la empresa en el encabezado.");
   if(!/^\d{4}-\d{2}-\d{2}$/.test(String(L.fecha||""))) err.push("No se leyó la fecha de la planilla.");
   var emps = Array.isArray(L.empleados) ? L.empleados : [];
@@ -9826,6 +9827,43 @@ function rpValidarPlanilla(L){
   });
   return err;
 }
+
+/* El décimo tercer mes (XIII MES), pedido de Diba (3-dic-2026). Llega en PDF como la planilla pero con otra forma:
+   una fila por empleado con lo devengado en cada mes, el TOTAL, el XIII bruto (TOTAL/12), el Seguro Social y el neto.
+   El Excel de donde sale trabaja sin redondear, así que lo impreso no cuadra al centavo: «26.17 − 1.90» dice 24.28,
+   y el pie de BOUTI dice 4,286.43 cuando las filas suman 4,286.45. Por eso no se exige exacto como en la planilla,
+   pero cada fila se prueba tres veces — meses = TOTAL, TOTAL/12 = bruto, bruto − S.S. = neto — con un centavo de
+   holgura, y el pie con medio centavo por fila. Un número mal leído rompe al menos una de las tres. Lo que se paga
+   es el neto de cada fila: es lo que figura en el documento. */
+function rpValidarDecimo(L){
+  var err = [];
+  if(!rpEmpresaDeEncabezado(L.empresa)) err.push("No se leyó el nombre de la empresa en el encabezado.");
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(L.fecha||""))) err.push("No se leyó la fecha del décimo.");
+  var emps = Array.isArray(L.empleados) ? L.empleados : [];
+  if(!emps.length) err.push("El décimo no trae empleados.");
+  var tot = { total:0, bruto:0, ss:0, neto:0 };
+  function cerca(a, b){ return Math.abs(a - b) <= 1; }
+  emps.forEach(function(e, i){
+    var nom = ppLimpio(e && e.nombre) || ("empleado "+(i+1)), v = {};
+    var malo = ["total","bruto","ss","neto"].some(function(k){ v[k] = rpCentavos(e && e[k]); return isNaN(v[k]); });
+    var meses = Array.isArray(e && e.meses) ? e.meses.map(rpCentavos) : [];
+    if(malo || !meses.length || meses.some(isNaN)){ err.push(nom+": hay importes que no se leyeron."); return; }
+    var sm = meses.reduce(function(a, b){ return a + b; }, 0);
+    if(sm!==v.total) err.push(nom+": los meses suman "+fmt(sm/100)+" y el total dice "+fmt(v.total/100)+".");
+    if(!cerca(v.total/12, v.bruto)) err.push(nom+": el total entre 12 da "+fmt(v.total/1200)+" y el XIII bruto dice "+fmt(v.bruto/100)+".");
+    if(!cerca(v.bruto - v.ss, v.neto)) err.push(nom+": bruto menos Seguro Social da "+fmt((v.bruto-v.ss)/100)+" y el neto dice "+fmt(v.neto/100)+".");
+    if(!(v.neto>0)) err.push(nom+": el neto no es mayor que cero.");
+    ["total","bruto","ss","neto"].forEach(function(k){ tot[k] += v[k]; });
+  });
+  var T = L.totales || {}, holgura = Math.ceil(emps.length/2) + 1;
+  [["total","totales"],["bruto","XIII brutos"],["ss","Seguro Social"],["neto","netos"]].forEach(function(p){
+    var v = rpCentavos(T[p[0]]);
+    if(isNaN(v)) err.push("No se leyó el total de "+p[1]+" del pie.");
+    else if(Math.abs(v - tot[p[0]]) > holgura) err.push("La suma de los "+p[1]+" de los empleados da "+fmt(tot[p[0]]/100)+" y el pie dice "+fmt(v/100)+".");
+  });
+  return err;
+}
+function rpDescDecimo(mes, anio){ return "XIII MES "+ppMayus(PP_MESES[mes])+" "+anio; }
 
 /* Lee la plantilla de empresas internas que cobran: «ruc;nombre;cuenta;ruta;monto;tipo» (el monto no se usa). */
 function rpParsearInternas(texto){
@@ -9906,7 +9944,7 @@ function rpMontoCuadra(fila, monto){
 }
 // `cheques`: los empleados que cobran el salario por cheque (nombres en forma de rpClaveNombre).
 function rpArmarPlanilla(L, filasGenerales, internas, pagadas, colaboradores, cheques){
-  var R = { errores:rpValidarPlanilla(L), empresa:"", q:0, mes:0, anio:0, externas:[], internas:[], pendientes:[], noSePagan:[], salarios:[], cheques:[], yaPagadas:0, yaSalarios:0 };
+  var R = { errores:rpValidarPlanilla(L), decimo:!!(L && L.tipo==="decimo"), empresa:"", q:0, mes:0, anio:0, externas:[], internas:[], pendientes:[], noSePagan:[], salarios:[], cheques:[], yaPagadas:0, yaSalarios:0 };
   var porCheque = {}; (cheques||[]).forEach(function(n){ porCheque[n] = 1; });
   if(R.errores.length) return R;
   R.empresa = rpEmpresaDeEncabezado(L.empresa);
@@ -9956,11 +9994,11 @@ function rpArmarPlanilla(L, filasGenerales, internas, pagadas, colaboradores, ch
     // plantilla de colaboradores. Sin colaborador inequívoco, queda pendiente.
     var neto = rpCentavos(e.neto)/100;
     if(neto>0){
-      var s = { empleado:nombre, cedula:ppLimpio(e.cedula), monto:neto, descripcion:"Salario neto" };
-      s.clave = rpClaveLinea(nombre, "SALARIO NETO", neto);
+      var s = { empleado:nombre, cedula:ppLimpio(e.cedula), monto:neto, descripcion:R.decimo ? "XIII mes neto" : "Salario neto" };
+      s.clave = rpClaveLinea(nombre, R.decimo ? "XIII MES" : "SALARIO NETO", neto);
       if(ya[s.clave]){ R.yaSalarios++; return; }
       var cs = rpColaboradorDe(nombre, colaboradores||[]);
-      if(cs.length===1){ s.fila = cs[0]; s.desc = rpDescQuincena(R.q, R.mes); R.salarios.push(s); }
+      if(cs.length===1){ s.fila = cs[0]; s.desc = R.decimo ? rpDescDecimo(R.mes, R.anio) : rpDescQuincena(R.q, R.mes); R.salarios.push(s); }
       // Sin cuenta, pero marcado «pago por cheque» (Diba, 30-nov-2026): no va al archivo y no queda pendiente.
       else if(porCheque[rpClaveNombre(nombre)]){ s.motivo = "Pago por cheque"; R.cheques.push(s); }
       else {
@@ -10054,7 +10092,7 @@ function rpArchivoSalarios(R){
   return "\uFEFF" + R.salarios.map(function(s){ return [s.fila.cuenta, rbMontoBanco(s.monto), s.desc, s.fila.nombre, s.fila.correo].join(";"); }).join("\r\n") + "\r\n";
 }
 function rpTotalSalarios(R){ return R.salarios.reduce(function(t, s){ return t + rpCentavos(s.monto); }, 0)/100; }
-function rpNombreArchivoSalarios(empresa, fecha){ return "PLANILLA DE "+rbTexto(empresa)+" "+RB_MES3[fecha.getMonth()]+" "+fecha.getDate()+".csv"; }
+function rpNombreArchivoSalarios(empresa, fecha, decimo){ return (decimo ? "XIII MES DE " : "PLANILLA DE ")+rbTexto(empresa)+" "+RB_MES3[fecha.getMonth()]+" "+fecha.getDate()+".csv"; }
 
 // El desglose para aplicar los recibos: una línea por empleado de cada empresa que cobra.
 function rpDesgloseTexto(R, archivo){
@@ -10158,7 +10196,7 @@ function rpEscribirPlanilla(p){
    la que llegó después queda bloqueada. */
 function rpHuella(p){
   var L = p.lectura || {}, T = L.totales || {};
-  return [rpEmpresaDeEncabezado(L.empresa), L.fecha].concat(["ingreso","deduccion","retencion","neto"].map(function(k){ return rpCentavos(T[k]); })).join("|");
+  return [rpEmpresaDeEncabezado(L.empresa), L.fecha, L.tipo==="decimo" ? "XIII" : ""].concat((L.tipo==="decimo" ? ["total","bruto","ss","neto"] : ["ingreso","deduccion","retencion","neto"]).map(function(k){ return rpCentavos(T[k]); })).join("|");
 }
 function rpAntes(a, b){ return a.recibido<b.recibido || (a.recibido===b.recibido && a.id<b.id); }
 function rpRepetidaDe(p, ps){
@@ -10167,8 +10205,9 @@ function rpRepetidaDe(p, ps){
 }
 // Varias planillas distintas de la misma empresa y quincena (Panafruit manda tres): «… NOV 30 - 2.csv».
 function rpSufijo(p, ps){
-  var L = p.lectura || {}, clave = rpEmpresaDeEncabezado(L.empresa)+"|"+L.fecha;
-  var mismas = (ps||[]).filter(function(q){ return !rpRepetidaDe(q, ps) && rpEmpresaDeEncabezado(q.lectura && q.lectura.empresa)+"|"+(q.lectura && q.lectura.fecha)===clave; })
+  function cl(x){ var L = x.lectura || {}; return rpEmpresaDeEncabezado(L.empresa)+"|"+L.fecha+"|"+(L.tipo==="decimo" ? "XIII" : ""); }
+  var clave = cl(p);
+  var mismas = (ps||[]).filter(function(q){ return !rpRepetidaDe(q, ps) && cl(q)===clave; })
     .sort(function(a, b){ return rpAntes(a, b) ? -1 : 1; });
   return mismas.length>1 ? " - "+(mismas.indexOf(p)+1) : "";
 }
@@ -10192,11 +10231,11 @@ function rpPlanillasHtml(){
     (ps.length>1 ? '<div class="pp-acciones"><button class="btn-plegar" id="rpAbrirTodas">Desplegar todas</button><button class="btn-plegar" id="rpCerrarTodas">Recoger todas</button></div>' : '') +
     orden.map(function(o){
       var p = o.p, R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas, colab, rpCheques()), abierta = ps.length===1 || !!abiertas[p.id];
-      var titulo = (R.empresa || rpEmpresaDeEncabezado(p.lectura.empresa) || "Planilla") + (R.anio ? ' · '+(R.q===1?'1ª':'2ª')+' quincena de '+PP_MESES[R.mes]+' '+R.anio : '') +
+      var titulo = (R.empresa || rpEmpresaDeEncabezado(p.lectura.empresa) || "Planilla") + (R.anio ? (R.decimo ? ' · XIII mes de '+PP_MESES[R.mes]+' '+R.anio : ' · '+(R.q===1?'1ª':'2ª')+' quincena de '+PP_MESES[R.mes]+' '+R.anio) : '') +
         (rpSufijo(p, ps) ? ' · planilla'+rpSufijo(p, ps).replace(" -","") : '') + (rpRepetidaDe(p, ps) ? ' · REPETIDA' : '');
       var rep = rpRepetidaDe(p, ps), suf = rpSufijo(p, ps);
       var ali = R.pendientes.length, total = rpTotal(R), arch = rep ? null : rpArchivo(R), nombre = R.empresa ? rpConSufijo(rbNombreArchivo(R.empresa, new Date()), suf) : "";
-      var archS = rep ? null : rpArchivoSalarios(R), totalS = rpTotalSalarios(R), nombreS = R.empresa ? rpConSufijo(rpNombreArchivoSalarios(R.empresa, new Date()), suf) : "";
+      var archS = rep ? null : rpArchivoSalarios(R), totalS = rpTotalSalarios(R), nombreS = R.empresa ? rpConSufijo(rpNombreArchivoSalarios(R.empresa, new Date(), R.decimo), suf) : "";
       var cab = '<div class="step-head rp-head" data-id="'+rbAtr(p.id)+'" role="button" tabindex="0"><div class="lado"><span class="chev">▼</span><h4>'+esc(titulo)+'</h4></div>' +
         '<span class="count">'+(R.errores.length ? 'no cuadra'
           : (function(){
@@ -10339,7 +10378,7 @@ function rpBind(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
       if(rpRepetidaDe(p, m.planillas)) return;
       var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques()), arch = rpArchivoSalarios(R); if(!arch) return;
-      var hoy = new Date(), nombre = rpConSufijo(rpNombreArchivoSalarios(R.empresa, hoy), rpSufijo(p, m.planillas)), total = rpTotalSalarios(R);
+      var hoy = new Date(), nombre = rpConSufijo(rpNombreArchivoSalarios(R.empresa, hoy, R.decimo), rpSufijo(p, m.planillas)), total = rpTotalSalarios(R);
       var ya = p.descargas.filter(function(z){ return z.tipo==="salarios"; })[0];
       (ya ? confirmar("Ya se descargó un archivo de salarios de esta planilla ("+ya.fecha+", B/ "+fmt(ya.total)+"). Este trae solo los que no salieron ahí. ¿Descargarlo?") : Promise.resolve(true))
         .then(function(ok){ return ok ? guardarArchivo(nombre, arch, "text/csv;charset=utf-8") : false; })
@@ -11554,11 +11593,11 @@ function arcInventario(c, empresas){
   (c.planillas||[]).slice().sort(function(a, b){ return String(a.data.recibido||"").localeCompare(String(b.data.recibido||"")) || (a.id<b.id?-1:1); }).forEach(function(d){
     var x = d.data||{}, L = x.lectura||{}, foto = ppFotoId(x.archivo);
     if(!foto || !epFechaValida(L.fecha)) return;
-    var T = L.totales||{}, huella = [rpEmpresaDeEncabezado(L.empresa), L.fecha, T.ingreso, T.deduccion, T.retencion, T.neto].join("|");
+    var T = L.totales||{}, dec = L.tipo==="decimo", huella = [rpEmpresaDeEncabezado(L.empresa), L.fecha, dec ? "XIII" : "", T.ingreso, T.deduccion, T.retencion, T.bruto, T.ss, T.neto].join("|");
     if(huellas[huella]) return; huellas[huella] = true;
     var emp = arcEmpresa(L.empresa, empresas, true), dia = parseInt(L.fecha.slice(8), 10);
     add({ clave:"planillas-"+d.id, carpeta:"PLANILLAS", empresa:emp,
-          base:"PLANILLAS/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+L.fecha+" PLANILLA "+epNombreSeguro(emp, "SIN EMPRESA")+" "+(dia<=15?"1RA":"2DA")+" QUINCENA",
+          base:"PLANILLAS/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+L.fecha+(dec ? " XIII MES " : " PLANILLA ")+epNombreSeguro(emp, "SIN EMPRESA")+(dec ? "" : " "+(dia<=15?"1RA":"2DA")+" QUINCENA"),
           ext:"pdf", fuente:{ tipo:"blob", id:foto } });
   });
   // Facturas: una por foto, venga de la bandeja, de pendientes o de pagadas (gana la que más sabe).

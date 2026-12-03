@@ -7722,6 +7722,34 @@ test("bajar a la PC: todo en un ZIP, por tipo de documento y por empresa", () =>
   eq(arcNombreZip(new Date(2026, 11, 3, 16, 7)), "MI ASISTENTE CONTABLE 3-dic-2026 16h07.zip", "con la hora: dos ZIP del mismo día no chocan");
 });
 
+test("décimo (XIII MES): cuadra con la holgura del redondeo, arma el archivo aparte y rechaza un número mal leído", () => {
+  // Filas reales de forma (nombres y cuentas ficticios): el Excel no redondea, así que 26.17 − 1.90 da 24.28.
+  const emp = (nombre, meses, total, bruto, ss, neto) => ({ nombre, meses, total, bruto, ss, neto });
+  const L = { tipo:"decimo", empresa:"SHOPPING MARKET, S.A.", fecha:"2026-12-15", dudas:[],
+    empleados:[ emp("Ana Uno", [0,0,0,0,314.08], 314.08, 26.17, 1.90, 24.28),
+                emp("Beto Dos", [0,363.99,661.48,743.01,314.08], 2082.56, 173.55, 12.58, 160.96) ],
+    totales:{ total:2396.64, bruto:199.72, ss:14.48, neto:185.24 } };
+  const col = [{ id:"c1", cuenta:"0400000000001", nombre:"ANA UNO", correo:"" }, { id:"c2", cuenta:"0400000000002", nombre:"BETO DOS", correo:"" }];
+  const R = rpArmarPlanilla(L, [], [], [], col, []);
+  eq(R.errores.length, 0, R.errores.join(" / "));
+  eq(R.decimo, true); eq(R.empresa, "SHOPPING MARKET");
+  eq(R.salarios.map(x => x.monto).join(","), "24.28,160.96", "se paga el neto impreso de cada fila");
+  eq(R.salarios[0].desc, "XIII MES DICIEMBRE 2026");
+  eq(rpArchivoSalarios(R), "\uFEFF0400000000001;24.28;XIII MES DICIEMBRE 2026;ANA UNO;\r\n0400000000002;160.96;XIII MES DICIEMBRE 2026;BETO DOS;\r\n");
+  eq(rpNombreArchivoSalarios(R.empresa, new Date(2026, 11, 3), R.decimo), "XIII MES DE SHOPPING MARKET DIC 3.csv");
+  eq(rpNombreArchivoSalarios(R.empresa, new Date(2026, 11, 3)), "PLANILLA DE SHOPPING MARKET DIC 3.csv", "la planilla normal no cambia");
+  // Un neto mal leído (160.69 en vez de 160.96) rompe bruto − S.S. = neto, aunque el pie también se hubiera leído mal.
+  const M = JSON.parse(JSON.stringify(L)); M.empleados[1].neto = 160.69; M.totales.neto = 184.97;
+  eq(rpArmarPlanilla(M, [], [], [], col, []).errores.some(e => /bruto menos Seguro Social/.test(e)), true);
+  // Un mes mal leído rompe la suma de los meses.
+  const N = JSON.parse(JSON.stringify(L)); N.empleados[1].meses[2] = 616.48;
+  eq(rpValidarDecimo(N).some(e => /los meses suman/.test(e)), true);
+  // El décimo y la planilla de la misma empresa y fecha no se confunden: no son «repetida» ni «planilla 2».
+  const pl = { id:"a", recibido:"2026-12-15 10:00", lectura:{ empresa:"SHOPPING MARKET, S.A.", fecha:"2026-12-15", totales:{ ingreso:1, deduccion:0, retencion:0, neto:1 } } };
+  const de = { id:"b", recibido:"2026-12-15 11:00", lectura:L };
+  eq(rpRepetidaDe(de, [pl, de]), null); eq(rpSufijo(de, [pl, de]), "");
+});
+
 test("FARMACIA SOLDEMI es SOLDEMI, no queda sin empresa", () => {
   const emps = ["FARMACIA", "SOLDEMI", "SHOPPING"];
   eq(ppEmpresaDeTexto("FARMACIA SOLDEMI", emps).empresa, "SOLDEMI");
