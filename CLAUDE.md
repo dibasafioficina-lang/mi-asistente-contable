@@ -123,6 +123,8 @@ Pedido de Diba (3-dic-2026): todo lo que el equipo sube o manda por WhatsApp se 
 - `arcInventario` es puro (se prueba sin base): recibe las colecciones crudas y devuelve qué va y dónde; `arcRutas` desempata nombres repetidos.
 - Las fotos y los PDF salen del almacén de la página (`/_blob/<id>`); lo demás, de los trozos en la base (`trozosTraer`). Lo que no se pudo traer se avisa y no se marca bajado.
 - `bajados` no entra al respaldo de Supabase.
+- **En la PC de Diba el ZIP se extrae solo** (3-dic-2026): `herramientas/instalar-tarea-carpeta.ps1` se pega una vez en PowerShell y crea la tarea de Windows «Mi Asistente Contable - pasar ZIP a la carpeta», que cada 10 minutos busca en Descargas los ZIP de la app (`MI ASISTENTE CONTABLE*`, `ESTADOS DE CUENTA*`, `REGISTRO DE PLANTILLA DE PAGOS*`), los extrae en `Documentos\Mi Asistente contable`, mueve cada ZIP a `_zips procesados` y anota en `_registro.txt`. Espera un minuto a que el ZIP termine de bajar. Se quita desde el Programador de tareas.
+- **Remote Control no sirvió** (3-dic-2026): la carpeta aparece en la lista de la PC de Diba (DESKTOP-G52S1MB), pero la app de Windows, aun actualizada, no la ofrece a las sesiones en la nube. Por eso la copia directa desde Claude no está armada; si una versión futura lo permite, se puede revisar con `list_computer_folders`.
 
 ### Módulo 6 — Estados de cuenta de proveedores
 
