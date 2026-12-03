@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.03c";
+var APP_VERSION = "2026.12.03d";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10973,7 +10973,9 @@ function renderModulo3(){
    - Lo leído del documento es un dato sin confianza: se muestra con sus dudas y se corrige en pantalla.
    - No entra al respaldo de Supabase, a propósito: el registro es la carpeta de la PC. */
 var EP_BASE = { iniciada:false, estado:"", db:null, lista:[], empresas:[], listo:false, error:"" };
-var EP_TIPOS = { pdf:"application/pdf", xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xls:"application/vnd.ms-excel", csv:"text/csv" };
+// Fotos también (Diba, 3-dic-2026): el estado de Ultramedic llegó como foto del papel y la tarea lo descartaba.
+var EP_TIPOS = { pdf:"application/pdf", xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xls:"application/vnd.ms-excel", csv:"text/csv",
+                 jpg:"image/jpeg", png:"image/png" };
 function epFechaValida(s){ return /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(String(s||"")); }
 // Un estado que llega de la base → objeto limpio, o null.
 function epValido(id, x){

@@ -7722,6 +7722,13 @@ test("bajar a la PC: todo en un ZIP, por tipo de documento y por empresa", () =>
   eq(arcNombreZip(new Date(2026, 11, 3)), "MI ASISTENTE CONTABLE 3-dic-2026.zip");
 });
 
+test("estados de proveedores: un estado que llega como foto se acepta", () => {
+  const base = { proveedor:"ULTRAMEDIC", cliente:"FARMACIA SOLDEMI", fecha:"2026-10-23", saldo:579.09, nombre:"ULTRAMEDIC 2026-10-23.jpg", tam:61022, partes:1, gz:true, sha:"a".repeat(64) };
+  eq(!!epValido("wa-1-500", Object.assign({}, base, { tipo:"jpg" })), true);
+  eq(!!epValido("wa-1-500", Object.assign({}, base, { tipo:"png" })), true);
+  eq(epValido("wa-1-500", Object.assign({}, base, { tipo:"exe" })), null, "un tipo desconocido sigue fuera");
+});
+
 test("bajar a la PC: el aviso del menú cuenta lo mismo que «Bajar lo nuevo»", () => {
   const F32 = n => String(n).repeat(32).slice(0, 32);
   const c = { plantilla:[{ id:"BLVD", data:{ empresa:"BLVD" } }], bajados:[{ id:"foto-" + F32("b") }], planillas:[], pagos:[], regpagos:[], estprov:[], envios:[],
