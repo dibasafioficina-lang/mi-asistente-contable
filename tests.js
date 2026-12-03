@@ -7722,6 +7722,20 @@ test("bajar a la PC: todo en un ZIP, por tipo de documento y por empresa", () =>
   eq(arcNombreZip(new Date(2026, 11, 3)), "MI ASISTENTE CONTABLE 3-dic-2026.zip");
 });
 
+test("bajar a la PC: el aviso del menú cuenta lo mismo que «Bajar lo nuevo»", () => {
+  const F32 = n => String(n).repeat(32).slice(0, 32);
+  const c = { plantilla:[{ id:"BLVD", data:{ empresa:"BLVD" } }], bajados:[{ id:"foto-" + F32("b") }], planillas:[], pagos:[], regpagos:[], estprov:[], envios:[],
+    bandeja:[ { id:"x1", data:{ foto:F32("d"), lectura:{ cliente:"BLVD", proveedor:"UNO", numero:"1", fecha:"2026-11-28" } } },
+              { id:"x2", data:{ foto:F32("b"), lectura:{ cliente:"BLVD", proveedor:"DOS", numero:"2", fecha:"2026-11-28" } } } ],
+    pagadas:[] };
+  const r = arcContarNuevos(c);
+  eq(r.total, 1, "la foto ya bajada no cuenta"); eq(r.porCarpeta.FACTURAS, 1);
+  ARC_VIGIA.nuevos = 0; eq(arcAvisoHtml(), "", "sin nuevos no hay aviso");
+  ARC_VIGIA.nuevos = 3; ARC_VIGIA.porCarpeta = { PLANILLAS:2, FACTURAS:1 };
+  eq(/3 nuevos para bajar/.test(arcAvisoHtml()) && /PLANILLAS: 2 · FACTURAS: 1/.test(arcAvisoHtml()), true);
+  ARC_VIGIA.nuevos = null;
+});
+
 /* --- resumen --- */
 asincronas.then(() => {
   console.log("\n" + "=".repeat(52));

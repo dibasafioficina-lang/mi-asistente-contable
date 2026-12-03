@@ -566,6 +566,9 @@
   .celebrate-toast .celebrate-msg{font-family:"DM Serif Display",serif;font-size:22px;color:var(--heading);margin-top:8px;max-width:360px}
   .celebrate-toast.grande .celebrate-msg{font-size:27px}
   @keyframes pop{0%{transform:scale(0)}70%{transform:scale(1.3)}100%{transform:scale(1)}}
+  .arc-aviso{ margin-left:10px; padding:6px 12px; border-radius:999px; border:1px solid var(--alert); background:var(--alert-bg); color:var(--alert); font-weight:800; font-size:13px; cursor:pointer; animation:arcLatido 1.6s ease-in-out 3; }
+  @keyframes arcLatido{ 50%{ transform:scale(1.06); } }
+  @media (prefers-reduced-motion: reduce){ .arc-aviso{ animation:none; } }
 </style>
 </head>
 <body>
@@ -622,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.03b";
+var APP_VERSION = "2026.12.03c";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -11655,6 +11658,48 @@ function arcBajar(soloNuevos){
   }).then(function(){ ARC.bajando = false; arcRedibujar(); });
 }
 function arcRedibujar(){ if(STATE.view==="archivo") renderArchivo(); }
+/* El aviso junto a «Bajar a la PC» (pedido de Diba, 3-dic-2026): cuántos archivos hay que todavía no se bajaron.
+   Escucha las mismas colecciones que el inventario y cuenta con arcInventario, así el número es el mismo que
+   «Bajar lo nuevo». Hasta tener TODAS las colecciones no dice nada: sin `bajados`, todo parecería nuevo. */
+var ARC_COLS = ["planillas","bandeja","pagos","pagadas","regpagos","estprov","envios","plantilla","bajados"];
+var ARC_VIGIA = { iniciada:false, crudo:{}, listas:{}, nuevos:null, porCarpeta:{}, t:0 };
+function arcContarNuevos(c){
+  var empresas = (c.plantilla||[]).map(function(d){ return cbEmpresa((d.data||{}).empresa); }).filter(Boolean);
+  var r = { total:0, porCarpeta:{} };
+  arcInventario(c, empresas).forEach(function(it){ if(it.bajado) return; r.total++; r.porCarpeta[it.carpeta] = (r.porCarpeta[it.carpeta]||0) + 1; });
+  return r;
+}
+function arcVigilar(){
+  if(ARC_VIGIA.iniciada) return; ARC_VIGIA.iniciada = true;
+  arcDb().then(function(db){
+    if(!db) return;
+    ARC_COLS.forEach(function(k){
+      db.collection(k).onSnapshot(function(s){
+        ARC_VIGIA.crudo[k] = (s && s.docs || []).map(function(d){ return { id:d.id, data:d.data()||{} }; });
+        ARC_VIGIA.listas[k] = true; arcVigiaRecalcular();
+      }, function(){ /* sin esa colección no se cuenta: mejor sin aviso que con uno falso */ });
+    });
+  });
+}
+function arcVigiaRecalcular(){
+  if(ARC_COLS.some(function(k){ return !ARC_VIGIA.listas[k]; })) return;
+  clearTimeout(ARC_VIGIA.t);
+  ARC_VIGIA.t = setTimeout(function(){
+    try { var r = arcContarNuevos(ARC_VIGIA.crudo); ARC_VIGIA.nuevos = r.total; ARC_VIGIA.porCarpeta = r.porCarpeta; }
+    catch(e){ ARC_VIGIA.nuevos = null; }
+    arcPintarAviso();
+  }, 300);
+}
+function arcAvisoHtml(){
+  var n = ARC_VIGIA.nuevos; if(!n) return "";
+  var det = ARC_CARPETAS.filter(function(cp){ return ARC_VIGIA.porCarpeta[cp]; }).map(function(cp){ return cp+": "+ARC_VIGIA.porCarpeta[cp]; }).join(" · ");
+  return '<button class="arc-aviso" id="arcAvisoBtn" title="'+esc(det)+'">🔔 '+n+' nuevo'+(n===1?'':'s')+' para bajar</button>';
+}
+function arcPintarAviso(){
+  var el = document.getElementById("arcAviso"); if(!el) return;
+  el.innerHTML = arcAvisoHtml();
+  var b = document.getElementById("arcAvisoBtn"); if(b) b.onclick = function(){ STATE.view = "archivo"; render(); };
+}
 function renderArchivo(){
   var crumb = '<div class="crumb"><button id="backBtnA">← Menú</button><span>/</span><span>Bajar a la PC</span></div>';
   if(!ARC.items && !ARC.cargando && ARC.estado!=="local" && !ARC.error){ arcCargar(); return; }
@@ -12058,12 +12103,13 @@ function renderMenu(){
       '<div class="greet">'+greeting+'</div>' +
       '<h2 class="hero-title">¿Qué cuadramos hoy?</h2>' +
       '<p class="hero-sub">Elige un módulo, sube tu Excel y te ayudo a encontrar las diferencias. Cada revisión es tuya y se borra al cerrar. ✨</p>' +
-      '<div class="pp-acciones" style="margin-top:14px"><button class="btn-run" id="btnArchivo" title="Planillas, facturas, registro de pagos y estados de cuenta, en carpetas por empresa">⬇ Bajar a la PC</button></div>' +
+      '<div class="pp-acciones" style="margin-top:14px"><button class="btn-run" id="btnArchivo" title="Planillas, facturas, registro de pagos y estados de cuenta, en carpetas por empresa">⬇ Bajar a la PC</button><span id="arcAviso">'+arcAvisoHtml()+'</span></div>' +
     '</div>' +
     '<div id="modulesMenu"></div>' +
     '<div class="note-banner"><span class="ico">🔒</span><span class="txt">Nada se guarda en tu computadora. Al cerrar la pestaña, la sesión se descarta por completo.</span></div>';
   var menu = document.getElementById("modulesMenu");
   var ba = document.getElementById("btnArchivo"); if(ba) ba.onclick = function(){ STATE.view = "archivo"; render(); };
+  arcPintarAviso(); arcVigilar();
   // Color del tag según tipo de módulo (rosado = conciliatorio de 2+ fuentes, morado = revisión de pendientes de 1 sola fuente),
   // no según si ya está construido — el estado construido/pendiente se refleja solo en la opacidad de la tarjeta.
   var TAG_CONCILIATORIO = {bg:"var(--brand-light)", color:"var(--brand-dark)"};
