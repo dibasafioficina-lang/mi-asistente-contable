@@ -622,7 +622,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.03a";
+var APP_VERSION = "2026.12.03b";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -8686,6 +8686,8 @@ function ppRegistroGuardable(x){
             empresa:ppLimpio(x.empresa||""), nombre:ppLimpio(x.nombre||""), proveedor:ppLimpio(x.proveedor||""),
             fecha:/^\d{4}-\d{2}-\d{2}$/.test(String(x.fecha||"")) ? String(x.fecha) : "", ts:Number(x.ts)||0,
             junto:ppLimpio(x.junto||""), linea:ppLimpio(x.linea||"") };
+  // La foto de la factura (Diba, 3-dic-2026): así llega a la PC aunque el pago se borre de pendientes.
+  if(ppFotoId(x.foto)) r.foto = ppFotoId(x.foto);
   if(!r.cuenta || !ppClaveFactura(r.factura)) return null;
   r.id = ppIdPagada(r.cuenta, r.factura);
   return r;
@@ -8696,7 +8698,7 @@ function ppRegistroDePago(p, ahora, grupo){
   var otras = grupo ? grupo.facturas.filter(function(f, i){ return grupo.pagos[i]!==p; }) : [];
   return ppRegistroGuardable({ cuenta:p.cuenta, factura:p.factura, monto:p.monto, empresa:p.empresa, nombre:p.nombre,
                                proveedor:p.enLaFoto||"", fecha:ppHoyISO(ahora ? new Date(ahora) : null), ts:ahora||Date.now(),
-                               junto:otras.join(" "), linea:otras.length ? grupo.monto : "" });
+                               junto:otras.join(" "), linea:otras.length ? grupo.monto : "", foto:p.foto });
 }
 function ppPagadas(){
   var m = STATE.mod4;
@@ -8821,7 +8823,7 @@ function ppBajarPlantilla(empresa){
   return ppTomarTurno(empresa).then(function(mio){
     if(!mio){ avisar("Otra persona está generando la plantilla de "+empresa+" en este momento. Para que el pago no salga dos veces, esperá a que termine: sus pagos van a desaparecer de esta lista."); return false; }
     return guardarArchivo(ppNombreArchivo(empresa), texto, "text/plain;charset=utf-8").then(function(ok){
-      if(ok) m.descargas[empresa] = texto;
+      if(ok){ m.descargas[empresa] = texto; rgGuardarCopia(empresa, "St. Georges", ppNombreArchivo(empresa), texto); }
       return ok;
     });
   });
@@ -10197,7 +10199,7 @@ function rpPlanillasHtml(){
                 ' — salarios '+R.salarios.length+' · B/ '+fmt(rpTotalSalarios(R))+(R.cheques.length?' · cheques '+R.cheques.length:'')+(psal?' (⚠ '+psal+')':'');
             })())+
           (p.descargas.length?' — '+p.descargas.map(function(z){ return z.tipo==="salarios" ? "salarios bajados" : "retenciones bajadas"; }).join(", "):'')+
-          (p.monday?' — en Monday ✓':'')+'</span></div>';
+          '</span></div>';
       if(!abierta) return '<div class="step-block plegado">'+cab+'</div>';
       var cuerpo = '<p class="cg-note">Recibida '+esc(p.recibido)+(p.nombre?' de '+esc(p.nombre):'')+(p.archivo?' · <a href="/_blob/'+p.archivo+'" target="_blank" rel="noopener">ver el PDF</a>':'')+'</p>';
       p.descargas.forEach(function(z){ cuerpo += '<div class="pp-copia">⚠ Ya se descargó «'+esc(z.archivo)+'» el '+esc(z.fecha)+' por B/ '+fmt(z.total)+'. Lo que salió ahí no se vuelve a incluir'+(z.tipo==="salarios" ? (R.yaSalarios?' ('+R.yaSalarios+' salarios)':'') : (R.yaPagadas?' ('+R.yaPagadas+' partidas)':''))+'.</div>'; });
@@ -10256,12 +10258,6 @@ function rpPlanillasHtml(){
         }
         cuerpo += '<div class="pp-acciones"><button class="btn-export rp-bajar-sal" data-id="'+rbAtr(p.id)+'"'+(archS?'':' disabled')+'>Descargar '+esc(nombreS)+' · '+R.salarios.length+' salarios · B/ '+fmt(totalS)+'</button></div>';
       }
-      if(!rep && !R.errores.length){
-        mdIniciar();
-        cuerpo += p.monday
-          ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800;margin-top:12px">✓ En Monday para registrar en el CONIX: '+esc(p.monday.tablero)+' · '+esc(p.monday.tarea)+' · '+esc(p.monday.fecha)+'</div>'
-          : (MD.estado==="sin" ? '' : '<div class="pp-acciones"><button class="btn-export rp-monday" data-id="'+rbAtr(p.id)+'"'+(p.mondayEnviando?' disabled':'')+'>'+(p.mondayEnviando?'Enviando a Monday…':'Enviar a Monday para registrar en el CONIX')+'</button></div>');
-      }
       cuerpo += '<div class="pp-acciones"><button class="btn-plegar rp-quitar" data-id="'+rbAtr(p.id)+'">Quitar esta planilla</button></div>';
       return '<div class="step-block">'+cab+'<div class="step-body" style="padding:0 18px 14px">'+cuerpo+'</div></div>';
     }).join("") + '</div>';
@@ -10305,9 +10301,6 @@ function rpBind(){
       });
     };
   });
-  app.querySelectorAll(".rp-monday").forEach(function(b){
-    b.onclick = function(){ var p = planilla(b.getAttribute("data-id")); if(p && !p.mondayEnviando) mdEnviarPlanilla(p, m.planillas); };
-  });
   var abT = document.getElementById("rpAbrirTodas"), ceT = document.getElementById("rpCerrarTodas");
   if(abT) abT.onclick = function(){ m.planillasAbiertas = {}; (m.planillas||[]).forEach(function(p){ m.planillasAbiertas[p.id] = true; }); rbRedibujar(); };
   if(ceT) ceT.onclick = function(){ m.planillasAbiertas = {}; rbRedibujar(); };
@@ -10328,6 +10321,7 @@ function rpBind(){
           R.externas.forEach(function(it){ p.pagadas.push(it.clave); });
           R.internas.forEach(function(g){ g.desglose.forEach(function(it){ p.pagadas.push(it.clave); }); });
           p.descargas.push({ tipo:"retenciones", fecha:f, archivo:nombre, total:total });
+          rgGuardarCopia(R.empresa, "Banistmo", nombre, arch);
           rpEscribirPlanilla(p);
           rbAnotarGenerada(idp, { empresa:R.empresa, fecha:f, total:total + (ya ? ya.total : 0), lineas:rpLineasArchivo(R).length + (ya ? ya.lineas : 0), archivo:nombre, ts:hoy.getTime(), ids:ya ? ya.ids : [] });
           rbRedibujar();
@@ -10348,6 +10342,7 @@ function rpBind(){
           var f = hoy.getDate()+" de "+PP_MESES[hoy.getMonth()]+" "+hoy.getFullYear()+" "+("0"+hoy.getHours()).slice(-2)+":"+("0"+hoy.getMinutes()).slice(-2);
           R.salarios.forEach(function(s){ p.pagadas.push(s.clave); });
           p.descargas.push({ tipo:"salarios", fecha:f, archivo:nombre, total:total });
+          rgGuardarCopia(R.empresa, "Banistmo", nombre, arch);
           rpEscribirPlanilla(p); rbRedibujar();
         });
     };
@@ -10597,6 +10592,7 @@ function renderModulo5(){
       .then(function(ok){ return ok ? guardarArchivo(nombre, archivo, "text/csv;charset=utf-8") : false; })
       .then(function(listo){
         if(!listo) return;
+        rgGuardarCopia(empresa, "Banistmo", nombre, archivo);
         // Se anota DESPUÉS de que la descarga se entregó: si se rechazó, no se generó nada. Las líneas que
         // llevó quedan como la propuesta para el próximo archivo de esa empresa.
         var f = hoy.getDate()+" de "+PP_MESES[hoy.getMonth()]+" "+hoy.getFullYear()+" "+("0"+hoy.getHours()).slice(-2)+":"+("0"+hoy.getMinutes()).slice(-2);
@@ -10817,25 +10813,7 @@ function cbBorrarPartes(id, n){
   return B.db ? sig() : Promise.resolve();
 }
 // Trae un envío completo → promesa con sus bytes, comprobando la huella.
-function cbTraer(e){
-  var B = CB_BASE, trozos = [], i = 0;
-  function sig(){
-    if(i>=e.partes) return Promise.resolve();
-    var k = i++;
-    return B.db.doc("partes/"+e.id+"-"+k).get().then(function(d){
-      var x = d && d.exists ? d.data() : null;
-      if(!x || typeof x.b64!=="string" || x.envio!==e.id || x.n!==k) throw new Error("falta el trozo "+(k+1)+" de "+e.partes);
-      trozos.push(x.b64);
-    }).then(sig);
-  }
-  return sig().then(function(){ return cbDescomprimir(cbDeBase64(trozos.join("")), e.gz); }).then(function(u8){
-    if(u8.length!==e.tam) throw new Error("llegó incompleto");
-    return cbHuella(u8).then(function(h){
-      if(e.sha && h && h!==e.sha) throw new Error("no llegó igual al que se envió (la huella no coincide)");
-      return u8;
-    });
-  });
-}
+function cbTraer(e){ return trozosTraer(CB_BASE.db, "partes", "envio", e); }
 // Carga en las casillas del Conciliador Caja y Banco. Con dos de la misma casilla gana el más reciente.
 function cbCargarEnConciliador(envios){
   var m = STATE.mod3, porCasilla = {};
@@ -11044,7 +11022,7 @@ function epRutasZip(estados, empresas){
   var usadas = {};
   return estados.map(function(e){
     var prov = epNombreSeguro(e.proveedor, "PROVEEDOR SIN NOMBRE");
-    var base = epCarpetaEmpresa(e, empresas)+"/"+prov+"/"+(e.fecha || "sin fecha")+" "+prov, ruta = base+"."+e.tipo, n = 1;
+    var base = "ESTADOS DE CUENTA/"+epCarpetaEmpresa(e, empresas)+"/"+prov+"/"+(e.fecha || "sin fecha")+" "+prov, ruta = base+"."+e.tipo, n = 1;
     while(usadas[ruta.toUpperCase()]){ n++; ruta = base+" ("+n+")."+e.tipo; }
     usadas[ruta.toUpperCase()] = true;
     return ruta;
@@ -11340,8 +11318,8 @@ function trozosTraer(db, coleccion, campo, e){
   });
 }
 // Sube un archivo: primero los trozos, al final el documento, para que nadie vea uno a medias.
-function rgSubir(archivo, datos){
-  var B = RG_BASE, id = cbId(), u8 = archivo.bytes;
+function rgSubir(db, archivo, datos){
+  var B = { db:db }, id = cbId(), u8 = archivo.bytes;
   return Promise.all([cbHuella(u8), cbComprimir(u8)]).then(function(r){
     var partes = cbPartir(cbABase64(r[1].datos)), i = 0;
     function sig(){
@@ -11359,6 +11337,19 @@ function rgSubir(archivo, datos){
     throw e;
   });
 }
+// Una copia de la plantilla de pago que se acaba de bajar, al registro de esa empresa (Diba, 3-dic-2026). Si no se
+// puede, se avisa: el archivo ya se bajó, lo que falta es la copia en la carpeta.
+function rgGuardarCopia(empresa, banco, nombre, datos){
+  return arcDb().then(function(db){
+    if(!db) return false;
+    var u8 = typeof datos==="string" ? epUtf8(datos) : datos;
+    return rgSubir(db, { nombre:nombre, bytes:u8 }, { empresa:cbEmpresa(empresa), banco:banco, fecha:rgHoy(),
+      de:cbTexto(leerPrefs().conciliacionDe, 60), nota:"Se guardó sola al bajar la plantilla." }).then(function(){ return true; }, function(e){
+      avisar("«"+nombre+"» se bajó, pero no se pudo guardar la copia en el registro de pagos: "+(e && (e.message||e.code) || "error")+". Subila a mano en «Registro de plantilla de pagos».");
+      return false;
+    });
+  });
+}
 function rgGuardarTodos(){
   var m = STATE.mod7, f = m.form;
   var empresa = cbEmpresa(f.empresa);
@@ -11371,7 +11362,7 @@ function rgGuardarTodos(){
   function sig(){
     if(i>=lista.length) return Promise.resolve();
     var a = lista[i++];
-    return rgSubir(a, datos).then(function(){ hechos.push(a.nombre); }, function(e){
+    return rgSubir(RG_BASE.db, a, datos).then(function(){ hechos.push(a.nombre); }, function(e){
       fallas.push(a.nombre+": "+(e && (e.code==="quota_exceeded" ? "la base está llena" : e.code==="invalid_argument" ? "tu cuenta no tiene permiso para escribir en esta página (pedí acceso de colaborador)" : (e.message||e.code)) || "error"));
     }).then(sig);
   }
@@ -11512,6 +11503,190 @@ function renderModulo7(){
   });
 }
 
+/* ---- Bajar a la PC (Diba, 3-dic-2026) ----
+   «En vez de colgar la planilla en Monday, guarda el archivo en la PC, como las plantillas de pagos, facturas,
+   planillas y todo lo que el equipo suba aquí.» La página no puede escribir en una carpeta: baja UN ZIP con
+   todo ordenado por tipo de documento y, adentro, por empresa:
+
+     PLANILLAS/<EMPRESA>/2026-11-30 PLANILLA BLVD 2DA QUINCENA.pdf
+     FACTURAS/<EMPRESA>/2026-11-28 PROVEEDOR 1234.jpg
+     REGISTRO DE PLANTILLA DE PAGOS/<EMPRESA>/...   (lo subido a mano + cada plantilla de pago al bajarla)
+     ESTADOS DE CUENTA/<EMPRESA>/<PROVEEDOR>/...
+     ESTADOS BANCARIOS/<EMPRESA>/<AAAA-MM>/...
+
+   - Lo ya bajado queda anotado en `bajados/<clave>` y por defecto se baja solo lo nuevo. La clave de una
+     factura es su FOTO (`foto-<id>`): la misma foto pasa de la bandeja a pendientes y de ahí a pagadas, y no
+     tiene que bajarse tres veces.
+   - Las fotos de las facturas pagadas no se pierden al marcar «Plantilla generada»: la ficha de `pagadas`
+     guarda el id de la foto (el asset sigue en el almacén de la página).
+   - La planilla repetida (misma empresa, fecha y totales) no se baja dos veces. */
+var ARC = { estado:"", cargando:false, items:null, error:"", bajando:false, ok:"" };
+var ARC_CARPETAS = ["PLANILLAS", "FACTURAS", RG_CARPETA, "ESTADOS DE CUENTA", "ESTADOS BANCARIOS"];
+function arcExt(mime){
+  var t = String(mime||"").toLowerCase();
+  return /png/.test(t) ? "png" : /jpe?g/.test(t) ? "jpg" : /webp/.test(t) ? "webp" : /pdf/.test(t) ? "pdf" : /heic/.test(t) ? "heic" : "bin";
+}
+function arcFechaDeTs(ts){ return ts ? ppHoyISO(new Date(ts)) : ""; }
+// La empresa de un texto (encabezado, «a quién va»): la de la plantilla si nombra una sola, si no el texto mismo.
+function arcEmpresa(texto, empresas, conEncabezado){
+  var r = ppEmpresaDeTexto(texto||"", empresas||[]);
+  if(r.empresa) return r.empresa;
+  return conEncabezado ? rpEmpresaDeEncabezado(texto) : ppMayus(texto||"");
+}
+/* El inventario → [{ clave, carpeta, base (ruta sin extensión), ext (o "" si sale del tipo del archivo),
+   fuente:{tipo, id, …}, bajado }]. `c` trae los documentos crudos de cada colección: [{id, data}]. */
+function arcInventario(c, empresas){
+  var bajados = {}, out = [], fotos = {}, huellas = {};
+  (c.bajados||[]).forEach(function(d){ bajados[d.id] = true; });
+  function add(it){ it.bajado = !!bajados[it.clave] || !!it.bajado; out.push(it); }
+  // Planillas: el PDF de cada una; la repetida no.
+  (c.planillas||[]).slice().sort(function(a, b){ return String(a.data.recibido||"").localeCompare(String(b.data.recibido||"")) || (a.id<b.id?-1:1); }).forEach(function(d){
+    var x = d.data||{}, L = x.lectura||{}, foto = ppFotoId(x.archivo);
+    if(!foto || !epFechaValida(L.fecha)) return;
+    var T = L.totales||{}, huella = [rpEmpresaDeEncabezado(L.empresa), L.fecha, T.ingreso, T.deduccion, T.retencion, T.neto].join("|");
+    if(huellas[huella]) return; huellas[huella] = true;
+    var emp = arcEmpresa(L.empresa, empresas, true), dia = parseInt(L.fecha.slice(8), 10);
+    add({ clave:"planillas-"+d.id, carpeta:"PLANILLAS", empresa:emp,
+          base:"PLANILLAS/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+L.fecha+" PLANILLA "+epNombreSeguro(emp, "SIN EMPRESA")+" "+(dia<=15?"1RA":"2DA")+" QUINCENA",
+          ext:"pdf", fuente:{ tipo:"blob", id:foto } });
+  });
+  // Facturas: una por foto, venga de la bandeja, de pendientes o de pagadas (gana la que más sabe).
+  function factura(foto, emp, prov, num, fecha, bajado){
+    foto = ppFotoId(foto); if(!foto) return;
+    var it = fotos[foto];
+    if(!it){ it = fotos[foto] = { clave:"foto-"+foto, carpeta:"FACTURAS", fuente:{ tipo:"blob", id:foto }, ext:"" }; out.push(it); }
+    if(emp) it.empresa = emp;
+    if(prov) it.prov = prov; if(num) it.num = num; if(fecha) it.fecha = fecha;
+    it.bajado = it.bajado || !!bajados[it.clave] || !!bajado;
+  }
+  (c.bandeja||[]).forEach(function(d){ var x = d.data||{}, L = x.lectura||{};
+    factura(x.foto, arcEmpresa(L.cliente, empresas, false), L.proveedor, L.numero, epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10)); });
+  (c.pagos||[]).forEach(function(d){ var x = d.data||{};
+    factura(x.foto, cbEmpresa(x.empresa), x.enLaFoto || x.nombre, x.factura, arcFechaDeTs(x.ts)); });
+  (c.pagadas||[]).forEach(function(d){ var x = d.data||{};
+    factura(x.foto, cbEmpresa(x.empresa), x.proveedor || x.nombre, x.factura, epFechaValida(x.fecha) ? x.fecha : ""); });
+  Object.keys(fotos).forEach(function(k){ var it = fotos[k];
+    var emp = epNombreSeguro(it.empresa, "SIN EMPRESA");
+    it.empresa = it.empresa || "";
+    it.base = "FACTURAS/"+emp+"/"+[it.fecha || "sin fecha", epNombreSeguro(String(it.prov||"").toUpperCase(), "PROVEEDOR"), it.num ? epNombreSeguro(it.num) : ""].filter(Boolean).join(" ");
+    delete it.prov; delete it.num; delete it.fecha;
+  });
+  // Lo que ya vive en trozos en la base.
+  var regs = (c.regpagos||[]).map(function(d){ return rgValido(d.id, d.data); }).filter(Boolean);
+  rgRutasZip(regs).forEach(function(r, i){ var e = regs[i];
+    add({ clave:"regpagos-"+e.id, carpeta:RG_CARPETA, empresa:e.empresa, base:r.replace(/\.[^.]+$/, ""), ext:e.tipo, bajado:!!e.bajado,
+          fuente:{ tipo:"trozos", col:"rgpartes", campo:"registro", e:e } }); });
+  var eps = (c.estprov||[]).map(function(d){ return epValido(d.id, d.data); }).filter(Boolean);
+  epRutasZip(eps, empresas).forEach(function(r, i){ var e = eps[i];
+    add({ clave:"estprov-"+e.id, carpeta:"ESTADOS DE CUENTA", empresa:epEmpresaDe(e, empresas), base:r.replace(/\.[^.]+$/, ""), ext:e.tipo, bajado:!!e.bajado,
+          fuente:{ tipo:"trozos", col:"epartes", campo:"estado", e:e } }); });
+  (c.envios||[]).map(function(d){ return cbEnvioValido(d.id, d.data); }).filter(Boolean).forEach(function(e){
+    var m = /\.([a-z0-9]{2,4})$/i.exec(e.nombre), ext = m ? m[1].toLowerCase() : "xlsx";
+    add({ clave:"envios-"+e.id, carpeta:"ESTADOS BANCARIOS", empresa:e.empresa,
+          base:"ESTADOS BANCARIOS/"+epNombreSeguro(e.empresa, "SIN EMPRESA")+"/"+e.mes+"/"+epNombreSeguro(cbNombreCasilla(e.casilla))+" - "+epNombreSeguro(e.nombre.replace(/\.[^.]+$/, ""), "archivo"),
+          ext:ext, fuente:{ tipo:"trozos", col:"partes", campo:"envio", e:e } }); });
+  return out;
+}
+// Las rutas finales, sin repetir: dos iguales llevan « (2)», « (3)».
+function arcRutas(items){
+  var usadas = {};
+  return items.map(function(it){
+    var ext = it.ext || "bin", ruta = it.base+"."+ext, n = 1;
+    while(usadas[ruta.toUpperCase()]){ n++; ruta = it.base+" ("+n+")."+ext; }
+    usadas[ruta.toUpperCase()] = true;
+    return ruta;
+  });
+}
+function arcNombreZip(hoy){ var d = hoy || new Date(); return "MI ASISTENTE CONTABLE "+d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3)+"-"+d.getFullYear()+".zip"; }
+function arcDb(){
+  var c = typeof window!=="undefined" ? window.claude : null;
+  if(!c || typeof c.use!=="function") return Promise.resolve(null);
+  return c.use("db").then(function(db){ return db || null; }, function(){ return null; });
+}
+function arcCargar(){
+  ARC.cargando = true; ARC.error = ""; arcRedibujar();
+  return arcDb().then(function(db){
+    if(!db){ ARC.estado = "local"; return; }
+    ARC.estado = "compartida"; ARC.db = db;
+    var cols = ["planillas","bandeja","pagos","pagadas","regpagos","estprov","envios","plantilla","bajados"], c = {};
+    return Promise.all(cols.map(function(k){
+      return db.collection(k).get().then(function(s){ c[k] = (s && s.docs || []).map(function(d){ return { id:d.id, data:d.data()||{} }; }); }, function(){ c[k] = []; });
+    })).then(function(){
+      var empresas = c.plantilla.map(function(d){ return cbEmpresa(d.data.empresa); }).filter(Boolean);
+      ARC.items = arcInventario(c, empresas);
+    });
+  }).catch(function(e){ ARC.error = "No se pudo leer la base: "+(e && (e.message||e.code) || "error")+"."; })
+    .then(function(){ ARC.cargando = false; arcRedibujar(); });
+}
+function arcTraer(it){
+  var f = it.fuente;
+  if(f.tipo==="trozos") return trozosTraer(ARC.db, f.col, f.campo, f.e).then(function(u8){ return { datos:u8 }; });
+  return fetch("/_blob/"+f.id).then(function(r){
+    if(!r.ok) throw new Error("no está en el almacén de la página ("+r.status+")");
+    var mime = r.headers.get("content-type");
+    return r.arrayBuffer().then(function(b){ return { datos:new Uint8Array(b), ext:arcExt(mime) }; });
+  });
+}
+function arcBajar(soloNuevos){
+  var lista = (ARC.items||[]).filter(function(it){ return !soloNuevos || !it.bajado; });
+  if(!lista.length || ARC.bajando) return Promise.resolve();
+  var traidos = [], fallas = [], i = 0;
+  ARC.bajando = true; ARC.ok = ""; arcRedibujar();
+  function sig(){
+    if(i>=lista.length) return Promise.resolve();
+    var it = lista[i++];
+    return arcTraer(it).then(function(r){ if(!it.ext && r.ext) it.ext = r.ext; traidos.push({ it:it, datos:r.datos }); },
+      function(x){ fallas.push(it.base+": "+(x && x.message || "no se pudo traer")); }).then(sig);
+  }
+  return sig().then(function(){
+    if(!traidos.length) return false;
+    var rutas = arcRutas(traidos.map(function(t){ return t.it; }));
+    return guardarArchivo(arcNombreZip(), epZip(traidos.map(function(t, k){ return { ruta:rutas[k], datos:t.datos }; })), "application/zip");
+  }).then(function(ok){
+    if(ok){
+      var ahora = Date.now(), j = 0;
+      traidos.forEach(function(t){ t.it.bajado = true; });
+      ARC.ok = "Se bajaron "+traidos.length+" archivo"+(traidos.length===1?"":"s")+". Descomprimí el ZIP en tu carpeta de la PC.";
+      // Se anota de a uno, después de que el ZIP se entregó.
+      (function anotar(){ if(j>=traidos.length) return; var t = traidos[j++];
+        ARC.db.doc("bajados/"+t.it.clave).set({ ts:ahora }).then(anotar, anotar); })();
+    }
+    if(fallas.length) avisar("Quedaron fuera del ZIP:\n\n· "+fallas.join("\n· "));
+  }).then(function(){ ARC.bajando = false; arcRedibujar(); });
+}
+function arcRedibujar(){ if(STATE.view==="archivo") renderArchivo(); }
+function renderArchivo(){
+  var crumb = '<div class="crumb"><button id="backBtnA">← Menú</button><span>/</span><span>Bajar a la PC</span></div>';
+  if(!ARC.items && !ARC.cargando && ARC.estado!=="local" && !ARC.error){ arcCargar(); return; }
+  var h = '<div class="stage"><h3><span class="tag">PC</span> Bajar a la PC</h3>' +
+    '<p class="desc">Un ZIP con todo lo que el equipo subió o mandó por WhatsApp, ordenado por tipo de documento y, adentro, por empresa. Descomprimilo en tu carpeta de la PC: las carpetas ya vienen armadas. Lo que ya bajaste queda marcado.</p>';
+  if(ARC.estado==="local") h += '<div class="empty-skip">Solo funciona dentro de claude.ai, con la base compartida de la página.</div>';
+  else if(ARC.cargando) h += '<div class="empty-skip">Revisando lo que hay para bajar…</div>';
+  else if(ARC.error) h += '<div class="pp-error">'+esc(ARC.error)+'</div>';
+  else {
+    var items = ARC.items||[], nuevos = items.filter(function(it){ return !it.bajado; }).length;
+    h += (ARC.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(ARC.ok)+'</div>' : '') +
+      '<table class="cg-table" style="width:100%;margin:10px 0"><tbody>' +
+      ARC_CARPETAS.map(function(cp){
+        var de = items.filter(function(it){ return it.carpeta===cp; }), n = de.filter(function(it){ return !it.bajado; }).length;
+        var emps = {}; de.forEach(function(it){ emps[it.empresa||"SIN EMPRESA"] = 1; });
+        return '<tr><td><b>'+esc(cp)+'</b><div class="cg-note">'+(de.length ? Object.keys(emps).sort().map(esc).join(" · ") : 'nada todavía')+'</div></td>' +
+          '<td style="text-align:right;white-space:nowrap">'+de.length+' archivo'+(de.length===1?'':'s')+(n?' · <b>'+n+' nuevo'+(n===1?'':'s')+'</b>':'')+'</td></tr>';
+      }).join("") + '</tbody></table>' +
+      '<div class="pp-acciones">' +
+        '<button class="btn-run" id="arcNuevos"'+(ARC.bajando||!nuevos?' disabled':'')+'>'+(ARC.bajando?'Armando el ZIP…':'Bajar lo nuevo ('+nuevos+')')+'</button> ' +
+        '<button class="btn-export" id="arcTodo"'+(ARC.bajando||!items.length?' disabled':'')+'>Bajar todo ('+items.length+')</button> ' +
+        '<button class="btn-export" id="arcRecargar"'+(ARC.bajando?' disabled':'')+'>Volver a revisar</button>' +
+      '</div>';
+  }
+  app.innerHTML = headerHtml() + crumb + h + '</div>';
+  document.getElementById("backBtnA").onclick = function(){ STATE.view="menu"; render(); };
+  var b;
+  if((b = document.getElementById("arcNuevos"))) b.onclick = function(){ arcBajar(true); };
+  if((b = document.getElementById("arcTodo"))) b.onclick = function(){ arcBajar(false); };
+  if((b = document.getElementById("arcRecargar"))) b.onclick = function(){ ARC.items = null; ARC.ok = ""; arcCargar(); };
+}
+
 /* ---- Alertas a Monday: lo que el banco movió y el CONIX no registró ----
    Pedido de Diba (1-dic-2026): el equipo manda los estados de cuenta (Módulo 3), ella concilia en el Módulo 1
    y cada movimiento del estado de cuenta que NO está en el diario del banco (Paso 3, «no aparece registrado en
@@ -11650,13 +11825,6 @@ function mdPlan(alertas, ctx){
     return Object.assign(u, { banco:banco, alertas:bancos[banco],
       nuevas:bancos[banco].filter(function(a){ return ctx.enviadas.indexOf(a.clave)===-1; }) });
   });
-}
-// La tarea de registrar la planilla de esa quincena: «Registro de planillas 1ra quincena (salario - retenc.
-// prestaciones)» / «… 2da quincena …». «Registro de recibos de prestamo/adelanto a empleado 2da qq» no es.
-function mdEsTareaPlanilla(nombre, q){
-  var n = " "+mdNorm(nombre)+" ";
-  if(!/ REGISTRO DE (LAS )?PLANILLAS? /.test(n)) return false;
-  return q===1 ? / (1RA|1ERA|1A|PRIMERA|I) QUINCENA /.test(n) : / (2DA|2A|SEGUNDA|II) QUINCENA /.test(n);
 }
 // Lee lo necesario de Monday para ubicar algo: tablero de la empresa, columnas, tareas y usuarios (solo lecturas).
 function mdContexto(empresa, mes, boardId){
@@ -11801,67 +11969,6 @@ function mdEnviar(){
     MD.plan = null; MD.ctx = null;
   }).then(function(){ MD.enviando = false; mdRedibujar(); });
 }
-/* ---- La planilla, pendiente de registrar en el CONIX (Diba, 1-dic-2026) ----
-   Cada planilla que llega se cuelga en Monday como ACTUALIZACIÓN (comentario) de la tarea «Registro de planillas
-   1ra/2da quincena» de esa empresa y mes. Esa tarea está siempre TERMINADA (Diba, 2-dic-2026: «siempre va a estar
-   terminado, agrega el archivo como una actualización»), así que un subelemento en PENDIENTE no servía. El PDF lo
-   adjunta la tarea programada: la página no puede subir archivos a Monday (su red está bloqueada). Misma
-   maquinaria que las alertas de la conciliación (mdContexto, mdUbicar, mdGrupoAsegurado, mdTareaAsegurada). Lo
-   enviado queda anotado en la propia planilla (`monday`). */
-var MD_PAGINA = "https://claude.ai/artifact/ArWZ4PHH6AiUXWkShCq7kQ";
-// El grupo NO es el mes de la planilla: en los tableros, «OCTUBRE 2026» es el ciclo que se trabaja durante
-// noviembre, y ahí está «Registro de planillas 2da quincena (mes actual)» para la planilla del 30-nov (lo
-// marcó Diba: «cuelga las que tienes de octubre»). Así que la planilla del mes M va al grupo del mes M−1.
-function mdMesPlanilla(R){
-  if(!R || !R.anio) return "";
-  var a = R.anio, m = R.mes;   // R.mes: 0 = enero → el anterior, en 1-12, es R.mes (o diciembre del año anterior)
-  if(m===0){ a--; m = 12; }
-  return a+"-"+(m<10?"0":"")+m;
-}
-function mdNombrePlanilla(R, L, suf){
-  var n = (L && L.empleados || []).length, neto = Number(L && L.totales && L.totales.neto) || 0;
-  return ("Planilla "+(R.q===1?"1ra":"2da")+" quincena "+PP_MESES[R.mes].slice(0,3)+" "+R.anio+(suf ? " · planilla"+suf.replace(" -","") : "")+
-    " · "+n+" empleados · neto B/ "+fmt(Math.abs(neto))).slice(0, 255);
-}
-// R se arma SIN lo ya descargado: para registrar en el CONIX cuenta la planilla entera, no lo que falta pagar.
-function mdTextoPlanilla(R, p){
-  var tc = function(xs){ return xs.reduce(function(t, x){ return t + rpCentavos(x.monto); }, 0)/100; };
-  var T = (p.lectura && p.lectura.totales) || {}, ab = function(v){ return fmt(Math.abs(Number(v)||0)); };
-  return ("Por registrar en el CONIX. Totales de la planilla: ingresos B/ "+ab(T.ingreso)+", deducciones B/ "+ab(T.deduccion)+
-    ", retenciones (SS/SE) B/ "+ab(T.retencion)+", neto B/ "+ab(T.neto)+
-    ". Retenciones al banco B/ "+fmt(rpTotal(R))+" ("+(R.externas.length+R.internas.length)+" líneas)"+
-    "; salarios por banco B/ "+fmt(rpTotalSalarios(R))+" ("+R.salarios.length+")"+
-    (R.cheques.length ? "; cheques B/ "+fmt(tc(R.cheques))+" ("+R.cheques.length+")" : "")+
-    (R.pendientes.length ? "; "+R.pendientes.length+" pendiente(s) sin resolver" : "")+
-    ". Recibida "+(p.recibido||"")+". Detalle y PDF en Mi Asistente Contable: "+MD_PAGINA).slice(0, 2000);
-}
-// El cuerpo de la actualización: el nombre en negrita y el detalle debajo. Todo pasa por esc(): viene de un PDF.
-function mdCuerpoPlanilla(nombre, texto){ return "<b>"+esc(nombre)+"</b><br>"+esc(texto); }
-function mdEnviarPlanilla(p, ps){
-  var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques()), mes = mdMesPlanilla(R);
-  if(R.errores.length || !R.empresa || !mes) return avisar("Esta planilla no cuadra con sus propios totales: no se manda a Monday hasta que se pueda leer bien.");
-  var esTarea = function(n){ return mdEsTareaPlanilla(n, R.q); }, ctx, u;
-  p.mondayEnviando = true; rbRedibujar();
-  return mdContexto(R.empresa, mes).then(function(c){
-    ctx = c; u = mdUbicar(ctx, esTarea, "Registro de planillas "+(R.q===1?"1ra":"2da")+" quincena (salario - retenc. prestaciones)");
-    if(u.varias) throw { propio:"En "+ctx.boardNombre+" hay más de una tarea «Registro de planillas» de esa quincena en "+mdTituloMes(mes)+": dejá una sola." };
-    return confirmar("Se va a colgar en Monday, tablero "+ctx.boardNombre+", grupo "+mdTituloMes(mes)+":\n\n«"+mdNombrePlanilla(R, p.lectura, rpSufijo(p, ps))+"»\n\n"+
-      "como actualización de la tarea «"+u.nombreTarea+"»"+(u.crear?" (se crea)":"")+(mdGrupoDelMes(ctx.groups, mes)?"":" y el grupo del mes (se crea)")+
-      ". El PDF no se adjunta desde acá: lo adjunta la tarea programada. ¿Seguir?");
-  }).then(function(ok){
-    if(!ok) return;
-    return mdGrupoAsegurado(ctx).then(function(g){ return mdTareaAsegurada(ctx, g, u, esTarea); }).then(function(t){
-      if(!t || !/^\d+$/.test(String(t.id))) throw { propio:"No encuentro la tarea «"+u.nombreTarea+"» para colgarle la planilla." };
-      return mdLlamar("create_update", { itemId:Number(t.id), body:mdCuerpoPlanilla(mdNombrePlanilla(R, p.lectura, rpSufijo(p, ps)),
-        mdTextoPlanilla(rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), [], rpColaboradores(), rpCheques()), p)) });
-    }).then(function(){
-      var hoy = new Date();
-      p.monday = { fecha:cbFechaHora(hoy.getTime()), tablero:ctx.boardNombre, tarea:u.nombreTarea };
-      return rpEscribirPlanilla(p);
-    });
-  }).catch(function(e){ avisar(e && e.propio ? e.propio : mdErrorTexto(e)); })
-    .then(function(){ p.mondayEnviando = false; rbRedibujar(); });
-}
 // Un subelemento bajo la tarea `padreId`. Si los subelementos del tablero no tienen columna de texto (el de
 // PANAFRUIT nació con las columnas por defecto: Owner, Estado sin PENDIENTE, Date), el detalle va como
 // comentario del subelemento — así no se pierde.
@@ -11929,6 +12036,7 @@ function render(){
   if(STATE.view==="modulo5") return renderModulo5();
   if(STATE.view==="modulo6") return renderModulo6();
   if(STATE.view==="modulo7") return renderModulo7();
+  if(STATE.view==="archivo"){ ARC.items = null; ARC.ok = ""; return renderArchivo(); }
 }
 
 function headerHtml(){
@@ -11950,10 +12058,12 @@ function renderMenu(){
       '<div class="greet">'+greeting+'</div>' +
       '<h2 class="hero-title">¿Qué cuadramos hoy?</h2>' +
       '<p class="hero-sub">Elige un módulo, sube tu Excel y te ayudo a encontrar las diferencias. Cada revisión es tuya y se borra al cerrar. ✨</p>' +
+      '<div class="pp-acciones" style="margin-top:14px"><button class="btn-run" id="btnArchivo" title="Planillas, facturas, registro de pagos y estados de cuenta, en carpetas por empresa">⬇ Bajar a la PC</button></div>' +
     '</div>' +
     '<div id="modulesMenu"></div>' +
     '<div class="note-banner"><span class="ico">🔒</span><span class="txt">Nada se guarda en tu computadora. Al cerrar la pestaña, la sesión se descarta por completo.</span></div>';
   var menu = document.getElementById("modulesMenu");
+  var ba = document.getElementById("btnArchivo"); if(ba) ba.onclick = function(){ STATE.view = "archivo"; render(); };
   // Color del tag según tipo de módulo (rosado = conciliatorio de 2+ fuentes, morado = revisión de pendientes de 1 sola fuente),
   // no según si ya está construido — el estado construido/pendiente se refleja solo en la opacidad de la tarjeta.
   var TAG_CONCILIATORIO = {bg:"var(--brand-light)", color:"var(--brand-dark)"};

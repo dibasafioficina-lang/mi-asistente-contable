@@ -105,14 +105,24 @@ Pedido de Diba (1-dic-2026): el equipo entra a la página con su cuenta de Claud
 - **Conector**: la página llama al Monday **de quien la usa** (permiso `mcp`, servidor `monday.com`). Al republicar, sumar a las capacidades `mcp: {servers: [{server: "monday.com", tools: ["workspace_info", "get_board_info", "get_board_items_page", "list_users_and_teams", "create_group", "create_item", "create_update"]}]}`. Sin Monday conectado, o fuera de claude.ai, el panel lo dice y no hace nada.
 - **Subelementos sin columna de texto** (`mdCrearSub`): el tablero de PANAFRUIT no tenía subelementos y Monday los creó con las columnas por defecto (Owner, Estado «En curso/Listo/Detenido», Date). Ahí el detalle va como **comentario** del subelemento (`create_update`) y el estado queda vacío, porque no hay PENDIENTE.
 
-**Planillas → Monday para registrar en el CONIX** (`mdEnviarPlanilla`, pedido de Diba, 1-dic-2026): cada tarjeta de planilla del módulo 5 tiene «Enviar a Monday para registrar en el CONIX», que la cuelga como **actualización (comentario)** de la tarea **«Registro de planillas 1ra/2da quincena»** de la empresa (`mdCuerpoPlanilla`: el nombre en negrita y los totales — ingresos, deducciones, retenciones SS/SE, neto — y lo que salió por banco). Pide confirmación mostrando tablero, grupo y tarea.
+**Las planillas ya NO van a Monday** (Diba, 3-dic-2026: «en vez de colgar la planilla en Monday, guarda el archivo en la PC»). Del 1 al 2-dic-2026 se colgaron como actualización de «Registro de planillas» con el PDF (23 planillas de la II quincena de noviembre, ya hechas); el botón de la página y el paso de la tarea programada se quitaron. Ahora el PDF de cada planilla baja a la PC con «Bajar a la PC» (ver abajo). Las **alertas de la conciliación bancaria** sí siguen yendo a Monday.
 
-- **Actualización, no subelemento** (Diba, 2-dic-2026: «siempre va a estar terminado, agrega el archivo como una actualización»): esa tarea está siempre TERMINADA, así que un subelemento en PENDIENTE no servía. Los 17 subelementos de la primera carga se borraron y se reemplazaron por actualizaciones.
-- **El PDF va adjunto a la actualización**, pero **lo sube la tarea programada, no la página**: subir un archivo a Monday es `get_asset_upload_url` → `PUT` al host `files-pending.monday.com` → `finalize_asset_upload` con `updateId`, y la red de la página está bloqueada. Ese host tiene que estar permitido en el entorno donde corre quien sube.
-- **El grupo es el mes ANTERIOR al de la planilla** (`mdMesPlanilla`): en los tableros, «OCTUBRE 2026» es el ciclo que se trabaja en noviembre, y ahí está «Registro de planillas 2da quincena (mes actual)» para la planilla del 30-nov. Lo marcó Diba («cuelga las que tienes de octubre»).
-- El resumen se arma con la planilla **entera** (sin descontar lo ya descargado): para registrar cuenta todo.
-- Lo enviado queda en la planilla (`monday: {fecha, tablero, tarea}`): la tarjeta lo muestra y no ofrece el botón otra vez. La repetida no se manda.
-- Primera carga (1 y 2-dic-2026, desde la sesión con el conector): 17 planillas de la II quincena de noviembre (Petty, BOUTI, BLVD, Shopping 1ra y 2da, Panafruit ×3, Calizas ×4, Ganadera, Natural ×3, Sufechi), cada una con su PDF.
+### Bajar a la PC
+
+Pedido de Diba (3-dic-2026): todo lo que el equipo sube o manda por WhatsApp se guarda en la PC. La página no puede escribir en una carpeta, así que el botón **«⬇ Bajar a la PC»** del menú principal (vista `archivo`, `renderArchivo`) arma **un ZIP** (`MI ASISTENTE CONTABLE 3-dic-2026.zip`) ordenado por tipo de documento y, adentro, por empresa:
+
+| Carpeta | De dónde sale |
+|---|---|
+| `PLANILLAS/<EMPRESA>/2026-11-30 PLANILLA BLVD 2DA QUINCENA.pdf` | el PDF de cada planilla (`planillas.archivo`, asset); la repetida (misma empresa, fecha y totales) no |
+| `FACTURAS/<EMPRESA>/2026-11-28 PROVEEDOR 1234.jpg` | la foto de cada factura: bandeja, pendientes y **pagadas** — la ficha de `pagadas` guarda el id de la foto (`foto`) para que la factura pagada no se pierda al marcar «Plantilla generada» |
+| `REGISTRO DE PLANTILLA DE PAGOS/<EMPRESA>/…` | lo subido en el módulo 7 **y cada plantilla de pago al bajarla** (STG y Banistmo, retenciones y salarios: `rgGuardarCopia`) |
+| `ESTADOS DE CUENTA/<EMPRESA>/<PROVEEDOR>/…` | módulo 6 |
+| `ESTADOS BANCARIOS/<EMPRESA>/<AAAA-MM>/…` | el buzón del módulo 3 |
+
+- **Por defecto baja solo lo nuevo**: lo bajado queda en `bajados/<clave>` `{ts}`, anotado después de que el ZIP se entregó. La clave de una factura es su foto (`foto-<id>`): la misma foto pasa de la bandeja a pendientes y a pagadas y no se baja tres veces.
+- `arcInventario` es puro (se prueba sin base): recibe las colecciones crudas y devuelve qué va y dónde; `arcRutas` desempata nombres repetidos.
+- Las fotos y los PDF salen del almacén de la página (`/_blob/<id>`); lo demás, de los trozos en la base (`trozosTraer`). Lo que no se pudo traer se avisa y no se marca bajado.
+- `bajados` no entra al respaldo de Supabase.
 
 ### Módulo 6 — Estados de cuenta de proveedores
 
@@ -120,13 +130,14 @@ Pedido de Diba (2-dic-2026). Son los estados de cuenta que mandan los **proveedo
 
 - **Entran solos por WhatsApp**, en Excel o PDF: la tarea programada (paso b1) reconoce un documento que dice «ESTADO DE CUENTA» emitido por un proveedor (uno de banco se salta), lee proveedor, a quién va (`cliente`), fecha de corte, saldo y dudas, y lo guarda en la base como el buzón bancario: `estprov/<id>` `{proveedor, cliente, empresa, fecha, saldo, dudas, tipo, nombre, tam, sha, partes, gz, de, recibido, mensaje, ts, bajado}` y el archivo en `epartes/<id>-<n>` `{estado, n, b64}` (gzip + base64, trozos de 190,000; primero los trozos). La página comprueba tamaño y SHA-256 al traerlo (`epTraer`).
 - **La empresa** se propone con la regla de las facturas (`ppEmpresaDeTexto` sobre `cliente`, contra los encabezados de la plantilla madre); sin una sola, queda en «Sin empresa». «Editar» corrige empresa, proveedor, fecha y saldo (`epSaldoDeTexto`: estricto, admite cero y negativo).
-- **A la PC por ZIP** (`epZip`, sin compresión, nombres en UTF-8): la página no puede escribir en una carpeta, solo descargar. **Una carpeta por empresa, sacada del encabezado del estado** (Diba, 2-dic-2026; `epCarpetaEmpresa`: la empresa de la plantilla que nombra el encabezado, o la escrita a mano, o si no el propio texto del encabezado), y adentro una por proveedor: `SHOPPING/ABC/2026-11-30 ABC.pdf`. «Descargar todo» baja todas las empresas en un ZIP (`ESTADOS DE CUENTA 2-dic-2026.zip`) y cada empresa tiene el suyo; se descomprime en la carpeta de estados de cuenta de la PC. Lo que sale en un ZIP queda `bajado` y se ofrece «ZIP solo los nuevos».
+- **A la PC por ZIP** (`epZip`, sin compresión, nombres en UTF-8): la página no puede escribir en una carpeta, solo descargar. **Una carpeta por empresa, sacada del encabezado del estado** (Diba, 2-dic-2026; `epCarpetaEmpresa`: la empresa de la plantilla que nombra el encabezado, o la escrita a mano, o si no el propio texto del encabezado), y adentro una por proveedor: `ESTADOS DE CUENTA/SHOPPING/ABC/2026-11-30 ABC.pdf`. «Descargar todo» baja todas las empresas en un ZIP (`ESTADOS DE CUENTA 2-dic-2026.zip`) y cada empresa tiene el suyo; se descomprime en la carpeta de estados de cuenta de la PC. Lo que sale en un ZIP queda `bajado` y se ofrece «ZIP solo los nuevos».
 - No entra al respaldo de Supabase, a propósito: el registro es la carpeta de la PC.
 
 ### Módulo 7 — Registro de plantilla de pagos
 
 Pedido de Diba (3-dic-2026), en el bloque Pagos: quien paga sube **todo el detalle de los pagos** (la plantilla que se subió al banco, el comprobante, el Excel del desglose) para que quede en una carpeta de la PC llamada **«REGISTRO DE PLANTILLA DE PAGOS»**.
 
+- **Cada plantilla de pago se guarda sola al bajarla** (`rgGuardarCopia`, desde el 3-dic-2026): la `.txt` de St. Georges y los `.csv` de retenciones y salarios de Banistmo. Si la copia falla se avisa: el archivo ya se bajó, falta la copia.
 - **Se sube desde la página** (no por WhatsApp): uno o varios archivos (PDF, Excel, CSV, TXT, PNG, JPG; tope 15 MB cada uno) con empresa, banco (St. Georges / Banistmo / Otro), fecha del pago, nota y quién lo sube.
 - Se guarda igual que el buzón: `regpagos/<id>` `{empresa, banco, fecha, nombre, tam, partes, gz, sha, de, nota, ts, bajado}` y el archivo en `rgpartes/<id>-<n>` `{registro, n, b64}`. `trozosTraer` es la lectura común de los tres buzones en trozos (la usan este módulo y el 6).
 - **A la PC por ZIP** con la carpeta ya adentro: `REGISTRO DE PLANTILLA DE PAGOS/BLVD/2026-12-03 St. Georges - pago proveedores STG BLVD.txt` (`rgRutasZip`). «Descargar todo» o el ZIP de una empresa; lo bajado queda marcado y se ofrece «solo los nuevos».

@@ -7010,9 +7010,10 @@ testAsync("al pasarla a pendientes se lleva la foto y deja la bandeja; al genera
   eq(d.origen + "|" + d.foto + "|" + d.de + "|" + d.recibido + "|" + d.confirmado, "whatsapp|0123456789abcdef0123456789abcdef|Diba|2026-11-16 23:28:13|false");
   eq(/Llegó por WhatsApp de Diba/.test(store.pagosArea4.innerHTML) && /\/_blob\/0123456789abcdef0123456789abcdef/.test(store.pagosArea4.innerHTML), true, "el pago pendiente muestra de dónde salió");
   STATE.mod4.pagos[0].confirmado = true; ppGuardarPagos(); ppMarcarGenerada("BLVD"); ppGuardarPagos(); await ppTic();
-  // Del pago no queda nada (ni foto ni de quién vino): solo la ficha mínima del registro de pagadas.
+  // Del pago solo queda la ficha mínima del registro de pagadas. Desde el 3-dic-2026 la ficha guarda el id de la
+  // foto (no la foto): Diba pidió que las facturas pagadas también lleguen a la carpeta de la PC.
   eq([...F.docs.keys()].join(","), "plantilla/BLVD,pagadas/f-0447000000001-3404", "del pago solo queda su ficha de pagada");
-  eq(Object.keys(F.docs.get("pagadas/f-0447000000001-3404")).sort().join(","), "cuenta,empresa,factura,fecha,id,junto,linea,monto,nombre,proveedor,ts", "sin foto (junto y linea: si salió en un solo pago con otras)");
+  eq(Object.keys(F.docs.get("pagadas/f-0447000000001-3404")).sort().join(","), "cuenta,empresa,factura,fecha,foto,id,junto,linea,monto,nombre,proveedor,ts", "con el id de la foto (junto y linea: si salió en un solo pago con otras)");
   ppCerrarBase();
 });
 /* Pedido de Diba (17-nov-2026): lo que ya pasó la verificación no se queda en «Facturas por revisar».
@@ -7622,22 +7623,6 @@ test("monday: el plan reparte por banco, salta lo ya enviado y propone crear la 
   eq([ban.crear, ban.nombreTarea, ban.persona.nombre].join(), "true,Conciliacion Banistmo,IRIS TORRES", "la de noviembre falta: se crea con el responsable de octubre");
 });
 
-test("monday: la planilla va a «Registro de planillas» de su quincena, con su resumen", () => {
-  eq(mdEsTareaPlanilla("Registro de planillas 2da quincena (salario - retenc. prestaciones)", 2), true);
-  eq(mdEsTareaPlanilla("Registro de planillas 1ra quincena (salario - retenc. prestaciones)", 2), false);
-  eq(mdEsTareaPlanilla("Registro de planillas 1ra quincena (salario - retenc. prestaciones)", 1), true);
-  eq(mdEsTareaPlanilla("Registro de recibos de prestamo/adelanto a empleado 2da qq", 2), false);
-  eq(mdEsTareaPlanilla("Planilla 2da quincena", 2), false, "la de armar la planilla no es la de registrarla");
-  const R = rpArmarPlanilla(rpLecturaEj(), rpGeneralEj(), rpInternasEj(), [], rpColabEj(), []);
-  eq(mdMesPlanilla(R), "2026-10", "la planilla de noviembre va al ciclo de OCTUBRE");
-  eq(mdMesPlanilla({ anio:2027, mes:0 }), "2026-12");
-  eq(mdNombrePlanilla(R, rpLecturaEj(), ""), "Planilla 2da quincena nov 2026 · 3 empleados · neto B/ 777.09");
-  eq(mdNombrePlanilla(R, rpLecturaEj(), " - 2").indexOf("· planilla 2 ·") !== -1, true);
-  eq(/^Por registrar en el CONIX\. Totales de la planilla: ingresos B\/ .*Retenciones al banco B\/ /.test(mdTextoPlanilla(R, { recibido:"2026-11-30 10:00" })), true);
-  // Va como actualización de la tarea, que está siempre TERMINADA (Diba, 2-dic-2026); el texto viene de un PDF.
-  eq(mdCuerpoPlanilla("Planilla <x>", "a & b"), "<b>Planilla &lt;x&gt;</b><br>a &amp; b");
-});
-
 test("estados de proveedores: lo que llega de la base se filtra y se agrupa por empresa", () => {
   const ok = { tipo:"pdf", partes:1, tam:1000, nombre:"estado.pdf", proveedor:"Distribuidora X", cliente:"SHOPPING CENTER BUILDING, S.A.",
                fecha:"2026-11-30", saldo:1234.567, sha:"a".repeat(64), gz:true, dudas:["saldo borroso"] };
@@ -7663,7 +7648,7 @@ test("estados de proveedores: el ZIP va por proveedor y se abre bien", () => {
                { proveedor:"", fecha:"", tipo:"xlsx", cliente:"Inversiones Fulano, S.A.", empresa:"" },
                { proveedor:"XYZ", fecha:"2026-11-15", tipo:"pdf", cliente:"", empresa:"" }];
   eq(epRutasZip(est, ["SHOPPING", "BLVD"]).join("|"),
-    "SHOPPING/ABC/2026-11-30 ABC.pdf|SHOPPING/ABC/2026-11-30 ABC (2).pdf|INVERSIONES FULANO, S.A/PROVEEDOR SIN NOMBRE/sin fecha PROVEEDOR SIN NOMBRE.xlsx|SIN EMPRESA/XYZ/2026-11-15 XYZ.pdf");
+    "ESTADOS DE CUENTA/SHOPPING/ABC/2026-11-30 ABC.pdf|ESTADOS DE CUENTA/SHOPPING/ABC/2026-11-30 ABC (2).pdf|ESTADOS DE CUENTA/INVERSIONES FULANO, S.A/PROVEEDOR SIN NOMBRE/sin fecha PROVEEDOR SIN NOMBRE.xlsx|ESTADOS DE CUENTA/SIN EMPRESA/XYZ/2026-11-15 XYZ.pdf");
   eq(epNombreZip("SHOPPING", new Date(2026, 11, 2)), "ESTADOS DE CUENTA SHOPPING 2-dic-2026.zip");
   eq(epNombreZip("", new Date(2026, 11, 2)), "ESTADOS DE CUENTA 2-dic-2026.zip", "el de todas las empresas");
   eq(epCrc32(Buffer.from("123456789")), 0xCBF43926, "CRC-32 estándar");
@@ -7714,6 +7699,27 @@ asincronas = asincronas.then(() => {
     .then(() => { docs["rgpartes/xyz123-1"].registro = "otro"; return trozosTraer(db, "rgpartes", "registro", { id:"xyz123", partes:partes.length, gz:false, tam:u8.length, sha:"" }); })
     .then(() => test("registro de pagos: un trozo ajeno se rechaza", () => eq("aceptado", "rechazado")),
           e => test("registro de pagos: un trozo ajeno se rechaza", () => eq(/falta el trozo 2/.test(e.message), true)));
+});
+
+test("bajar a la PC: todo en un ZIP, por tipo de documento y por empresa", () => {
+  const F32 = n => String(n).repeat(32).slice(0, 32);
+  const tot = { ingreso:100, deduccion:-10, retencion:-5, neto:85 };
+  const c = {
+    plantilla:[], bajados:[{ id:"foto-" + F32("b") }],
+    planillas:[ { id:"wa-1-10", data:{ archivo:F32("a"), recibido:"2026-11-30 10:00", lectura:{ empresa:"BLVD QUINTA AVENIDA, S.A (484)", fecha:"2026-11-30", totales:tot } } },
+                { id:"wa-1-11", data:{ archivo:F32("c"), recibido:"2026-11-30 11:00", lectura:{ empresa:"BLVD QUINTA AVENIDA, S.A (484)", fecha:"2026-11-30", totales:tot } } } ],
+    bandeja:[ { id:"wa-2-1", data:{ foto:F32("d"), recibido:"2026-12-01 09:00", lectura:{ cliente:"Shoping Center Building", proveedor:"Ferretería Uno", numero:"0001234", fecha:"2026-11-28" } } } ],
+    pagos:[ { id:"p1", data:{ foto:F32("b"), empresa:"BLVD", nombre:"ROSY MIRANDA TRANSPORTE KALIR", factura:"3404", ts:Date.UTC(2026, 10, 20, 15) } } ],
+    pagadas:[ { id:"f-1-3404", data:{ foto:F32("b"), empresa:"BLVD", proveedor:"TRANSPORTE KALIR SMILE", factura:"3404", fecha:"2026-12-02", cuenta:"1" } } ],
+    regpagos:[], estprov:[], envios:[]
+  };
+  const it = arcInventario(c, ["BLVD", "SHOPPING"]);
+  const rutas = arcRutas(it.map(x => Object.assign({}, x, { ext: x.ext || "jpg" })));
+  eq(rutas.join("|"), "PLANILLAS/BLVD/2026-11-30 PLANILLA BLVD 2DA QUINCENA.pdf|FACTURAS/SHOPPING/2026-11-28 FERRETERÍA UNO 0001234.jpg|FACTURAS/BLVD/2026-12-02 TRANSPORTE KALIR SMILE 3404.jpg",
+     "la planilla repetida no se baja dos veces; la misma foto de pendientes y de pagadas es una sola factura");
+  eq(it.map(x => x.bajado).join(","), "false,false,true", "lo bajado se reconoce por la foto");
+  eq(arcExt("image/jpeg") + arcExt("image/png") + arcExt("application/pdf") + arcExt(""), "jpgpngpdfbin");
+  eq(arcNombreZip(new Date(2026, 11, 3)), "MI ASISTENTE CONTABLE 3-dic-2026.zip");
 });
 
 /* --- resumen --- */
