@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.03f";
+var APP_VERSION = "2026.12.03g";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10040,10 +10040,21 @@ function rpTotal(R){
    Cuentas de Banistmo, sin RUC, sin ruta y sin tipo. UTF-8 con BOM, CRLF y salto al final, como el de
    retenciones. El colaborador se busca por NOMBRE: la plantilla no trae cédula. */
 var RP_COLAB_KEY = "colaboradoresMod5";
+/* La «PLANTILLA DE COLABORADORES ACT ST GE» (Diba, 3-dic-2026) es la de St. Georges: `cuenta, NOMBRE,` —
+   coma, sin monto, sin correo—, con cuentas de St. Georges y de otros bancos (la banca de St. Georges paga
+   a cualquiera, como el .txt de proveedores). Esos colaboradores llevan banco:"STG" y su salario sale en un
+   .txt aparte, con el formato del módulo 4. Una línea con `;` es de Banistmo; una con solo comas, de STG. */
 function rpParsearColaboradores(texto){
   var filas = [], errores = [];
   String(texto||"").replace(/^\uFEFF/,"").split(/\r?\n/).forEach(function(l, i){
-    if(!l.trim() || l.indexOf(";")===-1) return;
+    if(!l.trim()) return;
+    if(l.indexOf(";")===-1){
+      if(l.indexOf(",")===-1 || !/^\s*\d/.test(l)) return;
+      var k = l.split(",");
+      var g = rpColaboradorValido({ cuenta:String(k[0]).replace(/[\s-]/g,""), nombre:k[1], banco:"STG" });
+      if(!g){ errores.push({ linea:i+1, motivo:"la cuenta «"+k[0].trim()+"» no es un número o falta el nombre (se espera cuenta,NOMBRE)" }); return; }
+      filas.push(g); return;
+    }
     var c = l.split(";");
     if(c.length<4){ errores.push({ linea:i+1, motivo:"tiene "+c.length+" campos y se esperan 5 (cuenta;monto;descripción;nombre;correo)" }); return; }
     var f = rpColaboradorValido({ cuenta:String(c[0]).replace(/[\s-]/g,""), nombre:c[3], correo:c[4]||"" });
@@ -10054,7 +10065,9 @@ function rpParsearColaboradores(texto){
 }
 function rpColaboradorValido(f){
   if(!f || !/^\d{6,}$/.test(String(f.cuenta||"")) || !rbTexto(f.nombre)) return null;
-  return { id:String(f.id||rbId()), cuenta:String(f.cuenta), nombre:rbTexto(f.nombre), correo:ppLimpio(String(f.correo||"").replace(/[;"]/g,"")).slice(0,120) };
+  var g = { id:String(f.id||rbId()), cuenta:String(f.cuenta), nombre:rbTexto(f.nombre).replace(/,/g," ").replace(/\s+/g," ").trim(), correo:ppLimpio(String(f.correo||"").replace(/[;"]/g,"")).slice(0,120) };
+  if(f.banco==="STG") g.banco = "STG";
+  return g;
 }
 // El colaborador de un empleado de la planilla: mismo nombre (sin tildes ni Ñ); si no hay ninguno igual, uno
 // que coincida en todas las palabras del más corto, con al menos dos. Devuelve todos los que coinciden.
@@ -10087,12 +10100,22 @@ function rpMarcarCheque(nombre, si){
   STATE.mod5.cheques = ns; rpGuardarCheques();
 }
 function rpDescQuincena(q, mes){ return (q===1 ? "1RA" : "2DA")+" QUINCENA DE "+ppMayus(PP_MESES[mes]); }
+function rpEsStg(s){ return !!(s && s.fila && s.fila.banco==="STG"); }
+function rpSalariosDe(R, banco){ return R.salarios.filter(function(s){ return banco==="STG" ? rpEsStg(s) : !rpEsStg(s); }); }
 function rpArchivoSalarios(R){
-  if(R.errores.length || !R.salarios.length) return null;
-  return "\uFEFF" + R.salarios.map(function(s){ return [s.fila.cuenta, rbMontoBanco(s.monto), s.desc, s.fila.nombre, s.fila.correo].join(";"); }).join("\r\n") + "\r\n";
+  var ss = rpSalariosDe(R, "Banistmo");
+  if(R.errores.length || !ss.length) return null;
+  return "\uFEFF" + ss.map(function(s){ return [s.fila.cuenta, rbMontoBanco(s.monto), s.desc, s.fila.nombre, s.fila.correo].join(";"); }).join("\r\n") + "\r\n";
 }
-function rpTotalSalarios(R){ return R.salarios.reduce(function(t, s){ return t + rpCentavos(s.monto); }, 0)/100; }
-function rpNombreArchivoSalarios(empresa, fecha, decimo){ return (decimo ? "XIII MES DE " : "PLANILLA DE ")+rbTexto(empresa)+" "+RB_MES3[fecha.getMonth()]+" "+fecha.getDate()+".csv"; }
+// El de St. Georges va como el .txt de proveedores del módulo 4: `cuenta,NOMBRE,monto`, monto con dos
+// decimales y sin separador de miles, CRLF, sin BOM y sin salto al final.
+function rpArchivoSalariosStg(R){
+  var ss = rpSalariosDe(R, "STG");
+  if(R.errores.length || !ss.length) return null;
+  return ss.map(function(s){ return s.fila.cuenta+","+s.fila.nombre.replace(/,/g," ")+","+ppMontoArchivo(s.monto); }).join("\r\n");
+}
+function rpTotalSalarios(R, banco){ return (banco ? rpSalariosDe(R, banco) : R.salarios).reduce(function(t, s){ return t + rpCentavos(s.monto); }, 0)/100; }
+function rpNombreArchivoSalarios(empresa, fecha, decimo, stg){ return (decimo ? "XIII MES " : "PLANILLA ")+(stg ? "STG " : "")+"DE "+rbTexto(empresa)+" "+RB_MES3[fecha.getMonth()]+" "+fecha.getDate()+(stg ? ".txt" : ".csv"); }
 
 // El desglose para aplicar los recibos: una línea por empleado de cada empresa que cobra.
 function rpDesgloseTexto(R, archivo){
@@ -10177,7 +10200,7 @@ function rpAlLlegarPlanillas(snap){
     ps.push({ id:d.id, crudo:x, lectura:x.lectura, nombre:ppLimpio(x.nombre||x.de||""), recibido:ppLimpio(x.recibido||"").slice(0,20),
               archivo:ppFotoId(x.archivo), pagadas:Array.isArray(x.pagadas) ? x.pagadas.filter(function(k){ return typeof k==="string"; }) : [],
               monday: x.monday && typeof x.monday==="object" ? { fecha:ppLimpio(x.monday.fecha||"").slice(0,40), tablero:ppLimpio(x.monday.tablero||"").slice(0,80), tarea:ppLimpio(x.monday.tarea||"").slice(0,200) } : null,
-              descargas:Array.isArray(x.descargas) ? x.descargas.filter(function(z){ return z && typeof z==="object"; }).map(function(z){ return { tipo:z.tipo==="salarios" ? "salarios" : "retenciones", fecha:ppLimpio(z.fecha||"").slice(0,40), archivo:ppLimpio(z.archivo||"").slice(0,120), total:Number(z.total)||0 }; }) : [] });
+              descargas:Array.isArray(x.descargas) ? x.descargas.filter(function(z){ return z && typeof z==="object"; }).map(function(z){ return { tipo:z.tipo==="salarios" ? "salarios" : "retenciones", banco:z.banco==="STG" ? "STG" : "Banistmo", fecha:ppLimpio(z.fecha||"").slice(0,40), archivo:ppLimpio(z.archivo||"").slice(0,120), total:Number(z.total)||0 }; }) : [] });
   });
   ps.sort(function(a,b){ return a.recibido<b.recibido ? 1 : a.recibido>b.recibido ? -1 : (a.id<b.id ? -1 : 1); });
   STATE.mod5.planillas = ps;
@@ -10236,6 +10259,7 @@ function rpPlanillasHtml(){
       var rep = rpRepetidaDe(p, ps), suf = rpSufijo(p, ps);
       var ali = R.pendientes.length, total = rpTotal(R), arch = rep ? null : rpArchivo(R), nombre = R.empresa ? rpConSufijo(rbNombreArchivo(R.empresa, new Date()), suf) : "";
       var archS = rep ? null : rpArchivoSalarios(R), totalS = rpTotalSalarios(R), nombreS = R.empresa ? rpConSufijo(rpNombreArchivoSalarios(R.empresa, new Date(), R.decimo), suf) : "";
+      var salB = rpSalariosDe(R, "Banistmo"), salS = rpSalariosDe(R, "STG"), archSS = rep ? null : rpArchivoSalariosStg(R), nombreSS = R.empresa ? rpConSufijo(rpNombreArchivoSalarios(R.empresa, new Date(), R.decimo, true), suf) : "";
       var cab = '<div class="step-head rp-head" data-id="'+rbAtr(p.id)+'" role="button" tabindex="0"><div class="lado"><span class="chev">▼</span><h4>'+esc(titulo)+'</h4></div>' +
         '<span class="count">'+(R.errores.length ? 'no cuadra'
           : (function(){
@@ -10243,7 +10267,7 @@ function rpPlanillasHtml(){
               return 'retenciones '+(R.externas.length+R.internas.length)+' · B/ '+fmt(total)+(pr?' (⚠ '+pr+')':'')+
                 ' — salarios '+R.salarios.length+' · B/ '+fmt(rpTotalSalarios(R))+(R.cheques.length?' · cheques '+R.cheques.length:'')+(psal?' (⚠ '+psal+')':'');
             })())+
-          (p.descargas.length?' — '+p.descargas.map(function(z){ return z.tipo==="salarios" ? "salarios bajados" : "retenciones bajadas"; }).join(", "):'')+
+          (p.descargas.length?' — '+p.descargas.map(function(z){ return z.tipo==="salarios" ? "salarios "+(z.banco==="STG"?"STG ":"")+"bajados" : "retenciones bajadas"; }).join(", "):'')+
           '</span></div>';
       if(!abierta) return '<div class="step-block plegado">'+cab+'</div>';
       var cuerpo = '<p class="cg-note">Recibida '+esc(p.recibido)+(p.nombre?' de '+esc(p.nombre):'')+(p.archivo?' · <a href="/_blob/'+p.archivo+'" target="_blank" rel="noopener">ver el PDF</a>':'')+'</p>';
@@ -10284,8 +10308,8 @@ function rpPlanillasHtml(){
         // --- Salarios ---
         cuerpo += titulo2('Salarios · '+R.salarios.length+' · B/ '+fmt(totalS)+(R.cheques.length?' · cheques '+R.cheques.length:'')+(pendSal.length?' · ⚠ '+pendSal.length+' pendientes':''));
         if(R.salarios.length){
-          cuerpo += sub('Van al archivo de planilla') + tabla(R.salarios, [
-            { f:function(s){ return esc(s.empleado)+'<div class="cg-note">cta <span class="pp-cta">'+esc(s.fila.cuenta)+'</span> · '+esc(s.fila.nombre)+'</div>'; } },
+          cuerpo += sub('Van al archivo de planilla'+(salS.length ? ' · Banistmo '+salB.length+' · St. Georges '+salS.length : '')) + tabla(R.salarios, [
+            { f:function(s){ return esc(s.empleado)+'<div class="cg-note">'+(rpEsStg(s)?'<b>St. Georges</b> · ':'')+'cta <span class="pp-cta">'+esc(s.fila.cuenta)+'</span> · '+esc(s.fila.nombre)+'</div>'; } },
             { f:function(s){ return esc(s.desc); } }, { der:1, f:function(s){ return fmt(s.monto); } } ]);
         } else cuerpo += '<div class="empty-skip">Ningún salario de esta planilla va al archivo.</div>';
         if(pendSal.length){
@@ -10301,7 +10325,8 @@ function rpPlanillasHtml(){
             { f:function(s){ return '<button class="btn-plegar rp-cheque-quitar" data-nombre="'+rbAtr(s.empleado)+'">Quitar de cheque</button>'; } },
             { der:1, f:function(s){ return fmt(s.monto); } } ]);
         }
-        cuerpo += '<div class="pp-acciones"><button class="btn-export rp-bajar-sal" data-id="'+rbAtr(p.id)+'"'+(archS?'':' disabled')+'>Descargar '+esc(nombreS)+' · '+R.salarios.length+' salarios · B/ '+fmt(totalS)+'</button></div>';
+        cuerpo += '<div class="pp-acciones">' + (salB.length || !salS.length ? '<button class="btn-export rp-bajar-sal" data-id="'+rbAtr(p.id)+'" data-banco="Banistmo"'+(archS?'':' disabled')+'>Descargar '+esc(nombreS)+' · '+salB.length+' salarios · B/ '+fmt(rpTotalSalarios(R, "Banistmo"))+'</button>' : '') +
+          (salS.length ? '<button class="btn-export rp-bajar-sal" data-id="'+rbAtr(p.id)+'" data-banco="STG"'+(archSS?'':' disabled')+'>Descargar '+esc(nombreSS)+' · '+salS.length+' salarios · B/ '+fmt(rpTotalSalarios(R, "STG"))+'</button>' : '') + '</div>';
       }
       cuerpo += '<div class="pp-acciones"><button class="btn-plegar rp-quitar" data-id="'+rbAtr(p.id)+'">Quitar esta planilla</button></div>';
       return '<div class="step-block">'+cab+'<div class="step-body" style="padding:0 18px 14px">'+cuerpo+'</div></div>';
@@ -10309,11 +10334,11 @@ function rpPlanillasHtml(){
 }
 function rpColaboradoresHtml(){
   var m = STATE.mod5, cs = rpColaboradores(), imp = m.importeColab;
-  return '<h4 style="margin:22px 0 6px">Colaboradores · cuentas para los salarios <span class="cg-note">· '+cs.length+' cargados</span></h4>' +
+  return '<h4 style="margin:22px 0 6px">Colaboradores · cuentas para los salarios <span class="cg-note">· '+cs.length+' cargados ('+cs.filter(function(f){ return f.banco!=="STG"; }).length+' Banistmo, '+cs.filter(function(f){ return f.banco==="STG"; }).length+' St. Georges)</span></h4>' +
     (cs.length ? '<details class="dz-ayuda"><summary>Ver la lista</summary><div style="overflow-x:auto"><table class="ret-tabla pp-tabla"><tbody>' +
-      cs.map(function(f){ return '<tr><td>'+esc(f.nombre)+'</td><td class="pp-cta">'+esc(f.cuenta)+'</td><td>'+esc(f.correo)+'</td><td class="pp-acc"><button class="btn-plegar rp-col-quitar" data-id="'+rbAtr(f.id)+'" title="Quitar">✕</button></td></tr>'; }).join("") + '</tbody></table></div></details>'
+      cs.map(function(f){ return '<tr><td>'+esc(f.nombre)+'</td><td class="pp-cta">'+esc(f.cuenta)+'</td><td>'+(f.banco==="STG"?'St. Georges':'Banistmo')+'</td><td>'+esc(f.correo)+'</td><td class="pp-acc"><button class="btn-plegar rp-col-quitar" data-id="'+rbAtr(f.id)+'" title="Quitar">✕</button></td></tr>'; }).join("") + '</tbody></table></div></details>'
       : '<div class="empty-skip">Sin cargar: sin estas cuentas, los salarios quedan pendientes.</div>') +
-    '<div class="pp-filtros"><label class="btn-export" style="cursor:pointer">Importar colaboradores (.csv)<input type="file" accept=".csv,.txt,text/csv,text/plain" id="rpColFile" style="display:none"></label></div>' +
+    '<div class="pp-filtros"><label class="btn-export" style="cursor:pointer">Importar colaboradores (.csv de Banistmo o .txt de St. Georges)<input type="file" accept=".csv,.txt,text/csv,text/plain" id="rpColFile" style="display:none"></label></div>' +
     (imp ? '<div class="pp-copia">Última importación: <b>'+imp.nuevas+'</b> nuevo(s)'+(imp.repetidas?', '+imp.repetidas+' que ya estaban':'')+'.'+(imp.errores.length ? '<br>'+imp.errores.map(function(e){ return 'línea '+e.linea+': '+esc(e.motivo); }).join("<br>") : '')+'</div>' : '');
 }
 function rpInternasHtml(){
@@ -10377,17 +10402,18 @@ function rpBind(){
     b.onclick = function(){
       var p = planilla(b.getAttribute("data-id")); if(!p) return;
       if(rpRepetidaDe(p, m.planillas)) return;
-      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques()), arch = rpArchivoSalarios(R); if(!arch) return;
-      var hoy = new Date(), nombre = rpConSufijo(rpNombreArchivoSalarios(R.empresa, hoy, R.decimo), rpSufijo(p, m.planillas)), total = rpTotalSalarios(R);
-      var ya = p.descargas.filter(function(z){ return z.tipo==="salarios"; })[0];
-      (ya ? confirmar("Ya se descargó un archivo de salarios de esta planilla ("+ya.fecha+", B/ "+fmt(ya.total)+"). Este trae solo los que no salieron ahí. ¿Descargarlo?") : Promise.resolve(true))
-        .then(function(ok){ return ok ? guardarArchivo(nombre, arch, "text/csv;charset=utf-8") : false; })
+      var banco = b.getAttribute("data-banco")==="STG" ? "STG" : "Banistmo", stg = banco==="STG";
+      var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques()), arch = stg ? rpArchivoSalariosStg(R) : rpArchivoSalarios(R); if(!arch) return;
+      var hoy = new Date(), nombre = rpConSufijo(rpNombreArchivoSalarios(R.empresa, hoy, R.decimo, stg), rpSufijo(p, m.planillas)), total = rpTotalSalarios(R, banco), salidos = rpSalariosDe(R, banco);
+      var ya = p.descargas.filter(function(z){ return z.tipo==="salarios" && z.banco===banco; })[0];
+      (ya ? confirmar("Ya se descargó un archivo de salarios "+(stg?"de St. Georges ":"")+"de esta planilla ("+ya.fecha+", B/ "+fmt(ya.total)+"). Este trae solo los que no salieron ahí. ¿Descargarlo?") : Promise.resolve(true))
+        .then(function(ok){ return ok ? guardarArchivo(nombre, arch, stg ? "text/plain;charset=utf-8" : "text/csv;charset=utf-8") : false; })
         .then(function(listo){
           if(!listo) return;
           var f = hoy.getDate()+" de "+PP_MESES[hoy.getMonth()]+" "+hoy.getFullYear()+" "+("0"+hoy.getHours()).slice(-2)+":"+("0"+hoy.getMinutes()).slice(-2);
-          R.salarios.forEach(function(s){ p.pagadas.push(s.clave); });
-          p.descargas.push({ tipo:"salarios", fecha:f, archivo:nombre, total:total });
-          rgGuardarCopia(R.empresa, "Banistmo", nombre, arch);
+          salidos.forEach(function(s){ p.pagadas.push(s.clave); });
+          p.descargas.push({ tipo:"salarios", banco:banco, fecha:f, archivo:nombre, total:total });
+          rgGuardarCopia(R.empresa, stg ? "St. Georges" : "Banistmo", nombre, arch);
           rpEscribirPlanilla(p); rbRedibujar();
         });
     };

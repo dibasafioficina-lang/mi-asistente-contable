@@ -7750,6 +7750,34 @@ test("décimo (XIII MES): cuadra con la holgura del redondeo, arma el archivo ap
   eq(rpRepetidaDe(de, [pl, de]), null); eq(rpSufijo(de, [pl, de]), "");
 });
 
+test("colaboradores de St. Georges: se importan del .txt y su salario sale en un .txt aparte", () => {
+  // La «PLANTILLA DE COLABORADORES ACT ST GE» real (Diba, 3-dic-2026): `cuenta, NOMBRE,` con coma, a veces
+  // sin la coma final, nombres en minúscula. Cuentas ficticias.
+  const r = rpParsearColaboradores("50000000000001, ANA UNO,\r\n0400000000002,beto dos\r\n4000000003,CARLA TRES,\r\nTITULO,SIN CUENTA\r\n");
+  eq(r.errores.length, 0, JSON.stringify(r.errores));
+  eq(r.filas.map(f => f.cuenta + "|" + f.nombre + "|" + f.banco).join(" "), "50000000000001|ANA UNO|STG 0400000000002|BETO DOS|STG 4000000003|CARLA TRES|STG");
+  eq(rpColaboradorValido(r.filas[0]).banco, "STG", "el banco sobrevive a la base");
+  eq(rpParsearColaboradores("3320000001;0;2DA QUINCENA;DORA CUATRO;d@x.com").filas[0].banco, undefined, "la de Banistmo no cambia");
+  const emp = (nombre, meses, total, bruto, ss, neto) => ({ nombre, meses, total, bruto, ss, neto });
+  const L = { tipo:"decimo", empresa:"BLVD QUINTA AVENIDA, S.A.", fecha:"2026-12-15", dudas:[],
+    empleados:[ emp("Ana Uno", [0,0,0,0,314.08], 314.08, 26.17, 1.90, 24.28),
+                emp("Dora Cuatro", [0,363.99,661.48,743.01,314.08], 2082.56, 173.55, 12.58, 160.96),
+                emp("Beto Dos De Tejeira", [0,0,0,0,314.08], 314.08, 26.17, 1.90, 24.28) ],
+    totales:{ total:2710.72, bruto:225.89, ss:16.38, neto:209.52 } };
+  const col = r.filas.concat(rpParsearColaboradores("3320000001;0;X;DORA CUATRO;d@x.com").filas);
+  const R = rpArmarPlanilla(L, [], [], [], col, []);
+  eq(R.errores.length, 0, R.errores.join(" / "));
+  eq(R.pendientes.length, 0, "los tres tienen cuenta: dos en St. Georges y una en Banistmo");
+  eq(rpArchivoSalarios(R), "\uFEFF3320000001;160.96;XIII MES DICIEMBRE 2026;DORA CUATRO;d@x.com\r\n", "al de Banistmo solo van los de Banistmo");
+  eq(rpArchivoSalariosStg(R), "50000000000001,ANA UNO,24.28\r\n0400000000002,BETO DOS,24.28", "formato del .txt de St. Georges: sin BOM ni salto final");
+  cerca(rpTotalSalarios(R, "STG"), 48.56); cerca(rpTotalSalarios(R, "Banistmo"), 160.96); cerca(rpTotalSalarios(R), 209.52);
+  eq(rpNombreArchivoSalarios(R.empresa, new Date(2026, 11, 3), true, true), "XIII MES STG DE BLVD QUINTA AVENIDA DIC 3.txt");
+  eq(rpNombreArchivoSalarios(R.empresa, new Date(2026, 11, 3), false, true), "PLANILLA STG DE BLVD QUINTA AVENIDA DIC 3.txt");
+  // Bajado el de Banistmo, el de St. Georges sigue completo (y viceversa).
+  const R2 = rpArmarPlanilla(L, [], [], rpSalariosDe(R, "Banistmo").map(s => s.clave), col, []);
+  eq(rpArchivoSalarios(R2), null); eq(rpSalariosDe(R2, "STG").length, 2);
+});
+
 test("FARMACIA SOLDEMI es SOLDEMI, no queda sin empresa", () => {
   const emps = ["FARMACIA", "SOLDEMI", "SHOPPING"];
   eq(ppEmpresaDeTexto("FARMACIA SOLDEMI", emps).empresa, "SOLDEMI");
