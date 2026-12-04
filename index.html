@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.03g";
+var APP_VERSION = "2026.12.04a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10730,8 +10730,13 @@ var CB_CASILLAS = ["estBanistmo","estStg","estBancoGeneral"]
   .concat(CUENTAS_EXTRA.map(function(c){ return c.keyEst; }))
   .concat(["retVisa","diarioCaja","reporte","diarioBanistmo","diarioStg","diarioBancoGeneral"])
   .concat(CUENTAS_EXTRA.map(function(c){ return c.keyDiario; }))
-  .concat(["transitoPrevio"]);
-function cbNombreCasilla(k){ return String(FILE_LABELS[k]||k).replace(/\s*\(Paso \d\)\s*$/, ""); }
+  .concat(["transitoPrevio", "estPdf"]);
+/* «estPdf» (Diba, 4-dic-2026): el estado de cuenta impreso en PDF desde la banca en línea («Resumen de su
+   Cuenta» de St. Georges). Llega por WhatsApp —la tarea lo guarda acá, en el buzón— o se sube a mano. NO va al
+   conciliador (el Módulo 1 lee Excel): se ve en Recibidos, se descarga y baja a la PC en ESTADOS BANCARIOS. */
+var CB_SOLO_CARPETA = { estPdf:"Estado de cuenta en PDF" };
+function cbEsPdf(u8){ return !!(u8 && u8.length>4 && u8[0]===0x25 && u8[1]===0x50 && u8[2]===0x44 && u8[3]===0x46); }
+function cbNombreCasilla(k){ return CB_SOLO_CARPETA[k] || String(FILE_LABELS[k]||k).replace(/\s*\(Paso \d\)\s*$/, ""); }
 function cbTexto(s, max){ return String(s===null||s===undefined?"":s).replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max||80); }
 function cbEmpresa(s){ return cbTexto(s, 60).toUpperCase(); }
 function cbMesValido(s){ return /^20\d\d-(0[1-9]|1[0-2])$/.test(String(s||"")); }
@@ -10765,7 +10770,7 @@ function cbAgrupar(envios){
     gr.envios.sort(function(a, b){ return CB_CASILLAS.indexOf(a.casilla)-CB_CASILLAS.indexOf(b.casilla) || b.ts-a.ts; });
     // Dos archivos para la misma casilla: al cargar gana el más reciente, y se avisa.
     var vistas = {};
-    gr.envios.forEach(function(e){ e.repetida = !!vistas[e.casilla]; vistas[e.casilla] = true; });
+    gr.envios.forEach(function(e){ if(CB_SOLO_CARPETA[e.casilla]){ e.repetida = false; return; } e.repetida = !!vistas[e.casilla]; vistas[e.casilla] = true; });
     return gr;
   });
 }
@@ -10854,7 +10859,8 @@ function cbEnviar(){
   if(!empresa){ m.error = "Escribí de qué empresa es."; return Promise.resolve(); }
   if(!cbMesValido(f.mes)){ m.error = "Elegí el mes."; return Promise.resolve(); }
   if(CB_CASILLAS.indexOf(f.casilla)===-1){ m.error = "Elegí qué archivo es."; return Promise.resolve(); }
-  var err = null; try{ err = validarArchivoParaCasilla(f.casilla, f.filas); }catch(e){ err = null; }
+  if(cbEsPdf(f.bytes)!==(f.casilla==="estPdf")){ m.error = cbEsPdf(f.bytes) ? "Es un PDF: va como «Estado de cuenta en PDF». El conciliador necesita el Excel." : "«Estado de cuenta en PDF» es solo para PDF."; return Promise.resolve(); }
+  var err = null; if(!CB_SOLO_CARPETA[f.casilla]){ try{ err = validarArchivoParaCasilla(f.casilla, f.filas); }catch(e){ err = null; } }
   if(err){ m.error = err; return Promise.resolve(); }
   var id = cbId(), u8 = f.bytes, nombre = cbTexto(f.archivo, 120);
   m.enviando = true; m.error = ""; cbRedibujar();
@@ -10888,7 +10894,7 @@ function cbTraer(e){ return trozosTraer(CB_BASE.db, "partes", "envio", e); }
 // Carga en las casillas del Conciliador Caja y Banco. Con dos de la misma casilla gana el más reciente.
 function cbCargarEnConciliador(envios){
   var m = STATE.mod3, porCasilla = {};
-  envios.forEach(function(e){ if(!porCasilla[e.casilla] || porCasilla[e.casilla].ts<e.ts) porCasilla[e.casilla] = e; });
+  envios.forEach(function(e){ if(CB_SOLO_CARPETA[e.casilla]) return; if(!porCasilla[e.casilla] || porCasilla[e.casilla].ts<e.ts) porCasilla[e.casilla] = e; });
   var lista = Object.keys(porCasilla).map(function(k){ return porCasilla[k]; }), hechos = [], fallas = [], i = 0;
   m.cargando = true; cbRedibujar();
   function sig(){
@@ -10945,11 +10951,11 @@ function renderModulo3(){
   }).join("");
   var envio =
     '<div class="stage"><h3><span class="tag">ENVIAR</span> Mandar un archivo del mes</h3>' +
-    '<p class="desc">Subí el estado de cuenta (o el archivo que te pidan) tal como lo bajaste del banco o del sistema. Se revisa que sea el archivo correcto antes de mandarlo, y queda a la vista de quien concilia.</p>' +
+    '<p class="desc">Subí el estado de cuenta (o el archivo que te pidan) tal como lo bajaste del banco o del sistema. Se revisa que sea el archivo correcto antes de mandarlo, y queda a la vista de quien concilia. El PDF de la banca en línea también se puede mandar por WhatsApp: entra solo y baja a la PC, pero para conciliar hace falta el Excel.</p>' +
     (m.error ? '<div class="pp-error">'+esc(m.error)+'</div>' : '') +
     (m.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(m.ok)+'</div>' : '') +
     '<div class="pp-filtros">' +
-      '<label class="btn-export" style="cursor:pointer">'+(f.archivo ? 'Cambiar archivo' : 'Elegir archivo')+'<input type="file" id="cbFile" accept=".xlsx,.xls,.csv" style="display:none"></label>' +
+      '<label class="btn-export" style="cursor:pointer">'+(f.archivo ? 'Cambiar archivo' : 'Elegir archivo')+'<input type="file" id="cbFile" accept=".xlsx,.xls,.csv,.pdf" style="display:none"></label>' +
       (f.archivo ? '<span class="cg-note" style="align-self:center">'+esc(f.archivo)+' · '+cbTamTexto(f.bytes ? f.bytes.length : 0)+'</span>' : '') +
     '</div>' +
     '<div class="pp-filtros">' +
@@ -10971,7 +10977,7 @@ function renderModulo3(){
       return '<div class="cb-grupo" style="border-top:1px solid var(--line);padding:12px 0">' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">' +
           '<b>'+esc(g.empresa)+' · '+esc(cbMesTexto(g.mes))+'</b>' +
-          '<button class="btn-export cb-cargar-todo" data-g="'+gi+'"'+(m.cargando?' disabled':'')+'>Cargar todos en el conciliador</button>' +
+          (g.envios.some(function(e){ return !CB_SOLO_CARPETA[e.casilla]; }) ? '<button class="btn-export cb-cargar-todo" data-g="'+gi+'"'+(m.cargando?' disabled':'')+'>Cargar todos en el conciliador</button>' : '<span class="cg-note">PDF de la banca: se descargan o bajan a la PC, no van al conciliador</span>') +
         '</div>' +
         '<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:8px"><tbody>' +
         g.envios.map(function(e){
@@ -10991,6 +10997,7 @@ function renderModulo3(){
     var rd = new FileReader();
     rd.onload = function(x){
       var u8 = new Uint8Array(x.target.result), filas = null;
+      if(cbEsPdf(u8)){ f.archivo = file.name; f.bytes = u8; f.filas = null; f.casilla = "estPdf"; m.error = ""; m.ok = ""; cbRedibujar(); return; }
       try{ filas = cbLeerFilas(u8); }catch(er){ m.error = "No se pudo leer el archivo: "+er.message; cbRedibujar(); return; }
       f.archivo = file.name; f.bytes = u8; f.filas = filas; m.error = ""; m.ok = "";
       var sug = cbCasillaSugerida(filas); if(sug) f.casilla = sug;

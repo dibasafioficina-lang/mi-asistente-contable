@@ -7560,6 +7560,20 @@ test("conciliación bancaria: la casilla que se propone sale del contenido del a
 });
 
 
+test("conciliación bancaria: el PDF de la banca (WhatsApp) entra al buzón, no va al conciliador y baja a la PC", () => {
+  // Diba (4-dic-2026): mandaron por WhatsApp los «Resumen de su Cuenta» de St. Georges y no aparecían.
+  const mk = (id, casilla, nombre, ts) => cbEnvioValido(id, { empresa:"BLVD", mes:"2026-12", casilla, nombre, tam:10, partes:1, ts });
+  const a = mk("wa-50760449399-576", "estPdf", "St Georges 20000000000001 al 04-12-2026.pdf", 1);
+  const b = mk("wa-50760449399-591", "estPdf", "St Georges 20000000000002 al 04-12-2026.pdf", 2);
+  eq(a.casilla, "estPdf"); eq(cbNombreCasilla("estPdf"), "Estado de cuenta en PDF");
+  eq(cbAgrupar([a, b])[0].envios.some(e => e.repetida), false, "dos PDF (dos cuentas) no se tapan entre sí");
+  eq(cbEsPdf(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])), true); eq(cbEsPdf(new Uint8Array([0x50, 0x4b, 3, 4, 0])), false);
+  const it = arcInventario({ plantilla:[], bajados:[], planillas:[], bandeja:[], pagos:[], pagadas:[], regpagos:[], estprov:[],
+    envios:[{ id:a.id, data:{ empresa:"BLVD", mes:"2026-12", casilla:"estPdf", nombre:a.nombre, tam:10, partes:1 } }] }, ["BLVD"]);
+  eq(arcRutas(it).join(), "ESTADOS BANCARIOS/BLVD/2026-12/Estado de cuenta en PDF - St Georges 20000000000001 al 04-12-2026.pdf");
+});
+
+
 /* --- Alertas a Monday (Diba, 1-dic-2026): lo que el banco movió y el CONIX no registró, como subelemento de
    la tarea «Conciliación <banco>» del mes, asignado a su responsable. Nombres tomados de los tableros reales. */
 test("monday: solo los movimientos del estado que el diario no tiene, con su descripción", () => {
