@@ -7736,6 +7736,24 @@ test("bajar a la PC: todo en un ZIP, por tipo de documento y por empresa", () =>
   eq(arcNombreZip(new Date(2026, 11, 3, 16, 7)), "MI ASISTENTE CONTABLE 3-dic-2026 16h07.zip", "con la hora: dos ZIP del mismo día no chocan");
 });
 
+test("bajar a la PC: cada archivo dice cuándo se compartió", () => {
+  // Diba (9-dic-2026): «agrega en el detalle de bajar a la PC la fecha en que fue compartido el documento».
+  const F32 = n => String(n).repeat(32).slice(0, 32);
+  const tot = { ingreso:100, deduccion:-10, retencion:-5, neto:85 };
+  const c = { plantilla:[], bajados:[], regpagos:[], estprov:[],
+    planillas:[ { id:"wa-1-10", data:{ archivo:F32("a"), recibido:"2026-11-30 10:05", lectura:{ empresa:"BLVD QUINTA AVENIDA, S.A", fecha:"2026-11-30", totales:tot } } } ],
+    bandeja:[ { id:"wa-2-1", data:{ foto:F32("d"), recibido:"2026-12-01 09:00", lectura:{ cliente:"BLVD", proveedor:"Uno", numero:"1", fecha:"2026-11-28" } } } ],
+    pagos:[ { id:"p1", data:{ foto:F32("d"), empresa:"BLVD", nombre:"UNO", factura:"1", recibido:"2026-12-01 09:00", ts:Date.UTC(2026, 11, 2, 15) } } ],
+    pagadas:[],
+    envios:[ { id:"wa-50760449399-576", data:{ empresa:"BLVD", mes:"2026-12", casilla:"estPdf", nombre:"St Georges 1 al 04-12-2026.pdf", tam:10, partes:1,
+                ts:Date.UTC(2026, 11, 5), nota:"Llegó por WhatsApp el 2026-12-04 14:31" } } ] };
+  const it = arcInventario(c, ["BLVD"]);
+  eq(it.map(x => x.compartido).join(","), "2026-11-30 10:05,2026-12-01 09:00,2026-12-04 14:31",
+     "la planilla y la factura por su llegada a WhatsApp; el estado bancario por la nota, no por cuándo se cargó");
+  eq(arcCompartidoTexto("2026-12-04 14:31"), "4-dic-2026 14:31");
+  eq(arcCompartido("", 0), "", "sin dato no se inventa");
+});
+
 test("décimo (XIII MES): cuadra con la holgura del redondeo, arma el archivo aparte y rechaza un número mal leído", () => {
   // Filas reales de forma (nombres y cuentas ficticios): el Excel no redondea, así que 26.17 − 1.90 da 24.28.
   const emp = (nombre, meses, total, bruto, ss, neto) => ({ nombre, meses, total, bruto, ss, neto });

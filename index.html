@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.04a";
+var APP_VERSION = "2026.12.09a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10758,7 +10758,8 @@ function cbEnvioValido(id, x){
   if(!empresa || !nombre) return null;
   return { id:String(id), empresa:empresa, mes:x.mes, casilla:x.casilla, nombre:nombre, tam:tam, partes:partes,
            gz:x.gz===true, sha:/^[0-9a-f]{64}$/.test(String(x.sha||"")) ? x.sha : "",
-           de:cbTexto(x.de, 60), nota:cbTexto(x.nota, 200), ts:typeof x.ts==="number" ? x.ts : 0 };
+           de:cbTexto(x.de, 60), nota:cbTexto(x.nota, 200), ts:typeof x.ts==="number" ? x.ts : 0,
+           recibido:cbTexto(x.recibido || (/WhatsApp el (20\d\d-\d\d-\d\d \d\d:\d\d)/.exec(String(x.nota||""))||[])[1], 20) };
 }
 // Agrupados por empresa y mes: el mes más reciente arriba, las empresas en orden alfabético.
 function cbAgrupar(envios){
@@ -11610,6 +11611,20 @@ function arcExt(mime){
   return /png/.test(t) ? "png" : /jpe?g/.test(t) ? "jpg" : /webp/.test(t) ? "webp" : /pdf/.test(t) ? "pdf" : /heic/.test(t) ? "heic" : "bin";
 }
 function arcFechaDeTs(ts){ return ts ? ppHoyISO(new Date(ts)) : ""; }
+/* Cuándo se compartió cada documento (Diba, 9-dic-2026: «agrega en el detalle de bajar a la PC la fecha en que
+   fue compartido»). Lo que llega por WhatsApp trae `recibido` («2026-12-04 15:31», hora de Panamá); lo subido
+   desde la página, `ts`. Se guarda como «AAAA-MM-DD HH:MM» para ordenar y se muestra «4-dic-2026 15:31». */
+function arcCompartido(recibido, ts){
+  var r = /^(20\d\d-\d\d-\d\d)(?:[ T](\d\d:\d\d))?/.exec(String(recibido||""));
+  if(r) return r[1]+(r[2] ? " "+r[2] : "");
+  if(typeof ts!=="number" || !(ts>0)) return "";
+  var d = new Date(ts), dd = function(n){ return (n<10?"0":"")+n; };
+  return d.getFullYear()+"-"+dd(d.getMonth()+1)+"-"+dd(d.getDate())+" "+dd(d.getHours())+":"+dd(d.getMinutes());
+}
+function arcCompartidoTexto(s){
+  var r = /^(\d{4})-(\d\d)-(\d\d)(?: (\d\d:\d\d))?$/.exec(String(s||""));
+  return r ? parseInt(r[3],10)+"-"+CB_MESES[parseInt(r[2],10)-1].slice(0,3)+"-"+r[1]+(r[4] ? " "+r[4] : "") : "";
+}
 // La empresa de un texto (encabezado, «a quién va»): la de la plantilla si nombra una sola, si no el texto mismo.
 function arcEmpresa(texto, empresas, conEncabezado){
   var r = ppEmpresaDeTexto(texto||"", empresas||[]);
@@ -11631,23 +11646,24 @@ function arcInventario(c, empresas){
     var emp = arcEmpresa(L.empresa, empresas, true), dia = parseInt(L.fecha.slice(8), 10);
     add({ clave:"planillas-"+d.id, carpeta:"PLANILLAS", empresa:emp,
           base:"PLANILLAS/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+L.fecha+(dec ? " XIII MES " : " PLANILLA ")+epNombreSeguro(emp, "SIN EMPRESA")+(dec ? "" : " "+(dia<=15?"1RA":"2DA")+" QUINCENA"),
-          ext:"pdf", fuente:{ tipo:"blob", id:foto } });
+          ext:"pdf", compartido:arcCompartido(x.recibido), fuente:{ tipo:"blob", id:foto } });
   });
   // Facturas: una por foto, venga de la bandeja, de pendientes o de pagadas (gana la que más sabe).
-  function factura(foto, emp, prov, num, fecha, bajado){
+  function factura(foto, emp, prov, num, fecha, bajado, compartido){
     foto = ppFotoId(foto); if(!foto) return;
     var it = fotos[foto];
     if(!it){ it = fotos[foto] = { clave:"foto-"+foto, carpeta:"FACTURAS", fuente:{ tipo:"blob", id:foto }, ext:"" }; out.push(it); }
     if(emp) it.empresa = emp;
     if(prov) it.prov = prov; if(num) it.num = num; if(fecha) it.fecha = fecha;
+    if(compartido && (!it.compartido || compartido<it.compartido)) it.compartido = compartido;
     it.bajado = it.bajado || !!bajados[it.clave] || !!bajado;
   }
   (c.bandeja||[]).forEach(function(d){ var x = d.data||{}, L = x.lectura||{};
-    factura(x.foto, arcEmpresa(L.cliente, empresas, false), L.proveedor, L.numero, epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10)); });
+    factura(x.foto, arcEmpresa(L.cliente, empresas, false), L.proveedor, L.numero, epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10), false, arcCompartido(x.recibido)); });
   (c.pagos||[]).forEach(function(d){ var x = d.data||{};
-    factura(x.foto, cbEmpresa(x.empresa), x.enLaFoto || x.nombre, x.factura, arcFechaDeTs(x.ts)); });
+    factura(x.foto, cbEmpresa(x.empresa), x.enLaFoto || x.nombre, x.factura, arcFechaDeTs(x.ts), false, arcCompartido(x.recibido, x.creado || x.ts)); });
   (c.pagadas||[]).forEach(function(d){ var x = d.data||{};
-    factura(x.foto, cbEmpresa(x.empresa), x.proveedor || x.nombre, x.factura, epFechaValida(x.fecha) ? x.fecha : ""); });
+    factura(x.foto, cbEmpresa(x.empresa), x.proveedor || x.nombre, x.factura, epFechaValida(x.fecha) ? x.fecha : "", false, arcCompartido(x.recibido)); });
   Object.keys(fotos).forEach(function(k){ var it = fotos[k];
     var emp = epNombreSeguro(it.empresa, "SIN EMPRESA");
     it.empresa = it.empresa || "";
@@ -11657,17 +11673,17 @@ function arcInventario(c, empresas){
   // Lo que ya vive en trozos en la base.
   var regs = (c.regpagos||[]).map(function(d){ return rgValido(d.id, d.data); }).filter(Boolean);
   rgRutasZip(regs).forEach(function(r, i){ var e = regs[i];
-    add({ clave:"regpagos-"+e.id, carpeta:RG_CARPETA, empresa:e.empresa, base:r.replace(/\.[^.]+$/, ""), ext:e.tipo, bajado:!!e.bajado,
+    add({ clave:"regpagos-"+e.id, carpeta:RG_CARPETA, empresa:e.empresa, base:r.replace(/\.[^.]+$/, ""), ext:e.tipo, bajado:!!e.bajado, compartido:arcCompartido("", e.ts),
           fuente:{ tipo:"trozos", col:"rgpartes", campo:"registro", e:e } }); });
   var eps = (c.estprov||[]).map(function(d){ return epValido(d.id, d.data); }).filter(Boolean);
   epRutasZip(eps, empresas).forEach(function(r, i){ var e = eps[i];
-    add({ clave:"estprov-"+e.id, carpeta:"ESTADOS DE CUENTA", empresa:epEmpresaDe(e, empresas), base:r.replace(/\.[^.]+$/, ""), ext:e.tipo, bajado:!!e.bajado,
+    add({ clave:"estprov-"+e.id, carpeta:"ESTADOS DE CUENTA", empresa:epEmpresaDe(e, empresas), base:r.replace(/\.[^.]+$/, ""), ext:e.tipo, bajado:!!e.bajado, compartido:arcCompartido(e.recibido, e.ts),
           fuente:{ tipo:"trozos", col:"epartes", campo:"estado", e:e } }); });
   (c.envios||[]).map(function(d){ return cbEnvioValido(d.id, d.data); }).filter(Boolean).forEach(function(e){
     var m = /\.([a-z0-9]{2,4})$/i.exec(e.nombre), ext = m ? m[1].toLowerCase() : "xlsx";
     add({ clave:"envios-"+e.id, carpeta:"ESTADOS BANCARIOS", empresa:e.empresa,
           base:"ESTADOS BANCARIOS/"+epNombreSeguro(e.empresa, "SIN EMPRESA")+"/"+e.mes+"/"+epNombreSeguro(cbNombreCasilla(e.casilla))+" - "+epNombreSeguro(e.nombre.replace(/\.[^.]+$/, ""), "archivo"),
-          ext:ext, fuente:{ tipo:"trozos", col:"partes", campo:"envio", e:e } }); });
+          ext:ext, compartido:arcCompartido(e.recibido, e.ts), fuente:{ tipo:"trozos", col:"partes", campo:"envio", e:e } }); });
   return out;
 }
 // Las rutas finales, sin repetir: dos iguales llevan « (2)», « (3)».
@@ -11795,8 +11811,14 @@ function renderArchivo(){
       ARC_CARPETAS.map(function(cp){
         var de = items.filter(function(it){ return it.carpeta===cp; }), n = de.filter(function(it){ return !it.bajado; }).length;
         var emps = {}; de.forEach(function(it){ emps[it.empresa||"SIN EMPRESA"] = 1; });
-        return '<tr><td><b>'+esc(cp)+'</b><div class="cg-note">'+(de.length ? Object.keys(emps).sort().map(esc).join(" · ") : 'nada todavía')+'</div></td>' +
-          '<td style="text-align:right;white-space:nowrap">'+de.length+' archivo'+(de.length===1?'':'s')+(n?' · <b>'+n+' nuevo'+(n===1?'':'s')+'</b>':'')+'</td></tr>';
+        var lista = de.slice().sort(function(a, b){ return (b.compartido||"").localeCompare(a.compartido||"") || (a.base<b.base?-1:1); });
+        return '<tr><td><b>'+esc(cp)+'</b><div class="cg-note">'+(de.length ? Object.keys(emps).sort().map(esc).join(" · ") : 'nada todavía')+'</div>' +
+          (de.length ? '<details class="dz-ayuda"><summary>Ver los archivos y cuándo se compartieron</summary><div style="overflow-x:auto"><table class="ret-tabla pp-tabla"><thead><tr><th>Archivo</th><th>Compartido</th><th></th></tr></thead><tbody>' +
+            lista.map(function(it){
+              return '<tr><td>'+esc(it.base.replace(/^[^\/]+\//, "")+(it.ext ? "."+it.ext : ""))+'</td><td style="white-space:nowrap">'+(it.compartido ? esc(arcCompartidoTexto(it.compartido)) : '<span class="cg-note">sin fecha</span>')+'</td>' +
+                '<td style="white-space:nowrap">'+(it.bajado ? '<span class="cg-note">bajado</span>' : '<b>nuevo</b>')+'</td></tr>';
+            }).join("") + '</tbody></table></div></details>' : '') + '</td>' +
+          '<td style="text-align:right;white-space:nowrap;vertical-align:top">'+de.length+' archivo'+(de.length===1?'':'s')+(n?' · <b>'+n+' nuevo'+(n===1?'':'s')+'</b>':'')+'</td></tr>';
       }).join("") + '</tbody></table>' +
       '<div class="pp-acciones">' +
         '<button class="btn-run" id="arcNuevos"'+(ARC.bajando||!nuevos?' disabled':'')+'>'+(ARC.bajando?'Armando el ZIP…':'Bajar lo nuevo ('+nuevos+')')+'</button> ' +
