@@ -50,7 +50,7 @@ Verifica su propia lectura contra los totales que el navegador declara al pie (`
 
 Cada módulo sigue la misma plantilla: N espacios de carga de Excel (identificados con nombre/patrón esperado + estado "Sin subir"/"Subido: [nombre]"), detección automática de columnas por nombre de encabezado (tolerante a acentos/mayúsculas, soporta encabezados en 1 o 2 filas), lógica de comparación propia del módulo, y un checklist de hallazgos agrupado por paso/etapa, exportable a Excel (columnas: paso, fecha, banco/cuenta, hallazgo, fuente, corregido).
 
-**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulos 1, 2 y el buzón bancario 3), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) y 4 Facturas (vacío, «En preparación»). Un módulo nuevo se suma en `mods` y en su bloque.
+**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulos 1, 2 y el buzón bancario 3), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) y 4 Facturas (Facturas de compra, desde el 11-dic-2026). Un módulo nuevo se suma en `mods` y en su bloque.
 
 Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pendientes (1), multi-etapa (varios, con pasos encadenados).
 
@@ -64,6 +64,7 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 | 4 | Plantilla de pagos STG | Construido — plantilla madre compartida y editable, generador del archivo, lectura de facturas desde fotos y entrada automática desde WhatsApp. Ver abajo |
 | 5 | Plantilla de pagos Banistmo | Retenciones de planilla (plantilla general, 26-nov-2026) y lectura de la planilla en PDF que llega por WhatsApp, con el archivo de retenciones y el de salarios aparte (30-nov-2026). Pendiente: los pagos a proveedores por Banistmo. Ver abajo |
 | 6 | Estados de cuenta de proveedores | Construido (2-dic-2026) — los estados que mandan los proveedores por WhatsApp, por empresa, bajados en un ZIP por empresa para la carpeta de la PC. Ver abajo |
+| — | Facturas de compra | Construido (11-dic-2026) — las facturas para registrar la compra en el inventario, no para pagar. Ver abajo |
 | 7 | Registro de plantilla de pagos | Construido (3-dic-2026) — el detalle de cada pago, subido desde la página y bajado en la carpeta «REGISTRO DE PLANTILLA DE PAGOS», una subcarpeta por empresa. Ver abajo |
 
 ### Módulo 1 — Conciliador Caja y Banco
@@ -128,6 +129,16 @@ Pedido de Diba (3-dic-2026): todo lo que el equipo sube o manda por WhatsApp se 
 - **Aviso en el menú** (Diba, 3-dic-2026): junto al botón, «🔔 N nuevos para bajar» (`arcVigilar`, `arcContarNuevos`). Escucha en vivo las mismas colecciones que el inventario y cuenta con `arcInventario`, así coincide con «Bajar lo nuevo»; hasta tener todas (incluida `bajados`) no muestra nada, para no dar un aviso falso.
 - **En la PC de Diba el ZIP se extrae solo** (3-dic-2026): `herramientas/instalar-tarea-carpeta.ps1` se pega una vez en PowerShell y crea la tarea de Windows «Mi Asistente Contable - pasar ZIP a la carpeta», que cada 10 minutos busca en Descargas, en el Escritorio y en `Escritorio\Mi Asistente contable` (ahí los guardó Diba el 3-dic-2026 y quedaban sin extraer) los ZIP de la app (`MI ASISTENTE CONTABLE*`, `ESTADOS DE CUENTA*`, `REGISTRO DE PLANTILLA DE PAGOS*`), los extrae en `Documentos\Mi Asistente contable`, mueve cada ZIP a `_zips procesados` y anota en `_registro.txt`. Espera un minuto a que el ZIP termine de bajar. Se quita desde el Programador de tareas.
 - **Remote Control no sirvió** (3-dic-2026): la carpeta aparece en la lista de la PC de Diba (DESKTOP-G52S1MB), pero la app de Windows, aun actualizada, no la ofrece a las sesiones en la nube. Por eso la copia directa desde Claude no está armada; si una versión futura lo permite, se puede revisar con `list_computer_folders`.
+
+### Facturas de compra (inventario)
+
+Pedido de Diba (11-dic-2026): las facturas que manda el **6229-2026** (Soldemi) son para **registrar la compra en el inventario**, no para pagar. Se distinguen **por el número que las manda** (`PP_TELEFONOS_COMPRA`; sumar un número es cambiar esa lista y republicar).
+
+- Llegan por la misma tarea de WhatsApp y quedan en la misma colección `bandeja` (la tarea no cambió), pero `ppAlLlegarBandeja` las aparta en `m.compras`: **no entran a «Facturas por revisar»** ni a la poda de repetidas de pagos.
+- Vista `compras` (bloque 4 Facturas del menú, `renderCompras`): por empresa (`cmpAgrupar`, con la regla de `ppEmpresaDeTexto`), con proveedor, número, fecha, total (comprobado con `ppTotalDeLectura`, o «sin comprobar»), cuándo llegó y la foto. La misma factura mandada dos veces se marca «repetida».
+- **«Es para pagar»** escribe `destino:"pagar"` en el documento y la factura pasa a «Facturas por revisar»; `destino` manda sobre el número (`ppEsCompra`). «✕» la quita para todos.
+- **A la PC** en `FACTURAS DE COMPRA/<EMPRESA>/<fecha> <PROVEEDOR> <número>.jpg`, aparte de `FACTURAS/`.
+- **Se pagan después desde la app, al crédito**, pero ese flujo (pagar proveedores al crédito) **todavía no está construido**: la lectura completa se conserva en la base para usarla entonces.
 
 ### Módulo 6 — Estados de cuenta de proveedores
 
@@ -249,6 +260,7 @@ Lo que devuelve el modelo es **un dato sin confianza** y pasa por `ppNormalizarL
 | Monto | el total **cuadra con el detalle** de la propia factura: renglones (o subtotal) más el ITBMS si figura aparte. Si no cuadra, alguno se leyó mal y no hay forma de saber cuál |
 
 - **La razón social no siempre contiene el encabezado de la plantilla**, así que `PP_RAZONES` la declara (lo dio Diba, 16-nov-2026): `SHOPPING CENTER BUILDING` → SHOPPING, `GANADERA SANTA RHITA` → GANADERA, `BLVD QUINTA AVENIDA` → BLVD, `NATURAL PRODUCTOS AGRICOLAS` → NATURAL. La comparación ignora letras dobles y la H muda (la CH no), porque las primeras facturas llegaron como «SHOPING CENTER BUILDING» y «Santa Rita / Ritha / Rhita». La razón social también va en las instrucciones al modelo. Faltan las de las otras 18 empresas.
+- **Renglones con el ITBMS ya incluido** (Intermedic, 11-dic-2026): los renglones no dan el subtotal pero sí el total, y subtotal + ITBMS también da el total. `ppTotalDeLectura` lo acepta solo así, con las dos sumas exactas e impuesto mayor que cero, y lo avisa. Un centavo de diferencia (Ferval 171.26 contra 171.27) o renglones antes de un descuento (Reprico, sin impuesto) siguen sin proponer monto. «FARMACIA SOLDEMY», con Y como la imprime Ferval, también va a SOLDEMI.
 - El beneficiario se busca en **todas las listas a la vez**, sin aviso: decidido con Diba, una línea de la plantilla sirve para cualquier empresa aunque el encabezado diga otra. Las de la empresa van primero y ganan los empates. Antes se buscaba primero solo en la propia, y la factura 729 de `ALDO MARTÍNEZ` a SHOPPING se propuso para `DIEGO MARTINEZ M TECHNOLOGY` (el único MARTINEZ de esa lista) aunque `ALDO MARTINEZ` estaba completo en COMPRA Y VENTA DIBA; el pago terminó confirmado a otra cuenta y hubo que corregirlo a mano.
 - Las dudas que declara el modelo, el total manuscrito y la factura repetida salen como avisos junto a la foto.
 - **Lo ya trabajado sale solo de «Facturas por revisar»** (`ppRepetidaDe`, `ppPodarBandeja`), pedido de Diba (17-nov-2026): una factura de la bandeja que ya está en pagos pendientes (mismo proveedor y número) o que llegó dos veces (mismo proveedor, número y total) se borra de la base, y la lista lo dice («N repetidas quitadas»). Contra un pago **no** se compara el monto: Abrego 22421 llegó por 2,006.00 y se pagó 1,976.54, descontada su nota de crédito. Sin número no se decide nada: las notas de crédito y las devoluciones las descarta una persona.

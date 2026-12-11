@@ -6608,6 +6608,43 @@ test("el ITBMS aparte se suma al detalle antes de comparar", () => {
   const sub = ppLecturaKalir({ lineas: [{ descripcion: "a", total: 100 }], subtotal: 90, impuesto: null, total: 90 });
   eq(ppTotalDeLectura(sub).monto, "", "renglones y subtotal tampoco pueden contradecirse");
 });
+test("renglones con el ITBMS incluido: valen si dan el total y el subtotal más el impuesto también", () => {
+  // Intermedic 73069 (11-dic-2026): 8 renglones suman 35.27 = total; subtotal 33.88 + ITBMS 1.39 = 35.27.
+  const ok = ppLecturaKalir({ lineas: [{ descripcion: "a", total: 30.00 }, { descripcion: "b", total: 5.27 }], subtotal: 33.88, impuesto: 1.39, total: 35.27 });
+  const t = ppTotalDeLectura(ok);
+  eq(t.monto, "35.27"); eq(/ya traen el impuesto/.test(t.aviso), true);
+  // Ferval 23861: los renglones dan 171.26 y el total 171.27. Un centavo: no se adivina.
+  eq(ppTotalDeLectura(ppLecturaKalir({ lineas: [{ descripcion: "a", total: 171.26 }], subtotal: 160.07, impuesto: 11.2, total: 171.27 })).monto, "");
+  // Sin impuesto no hay de dónde sale la diferencia: sigue sin proponerse (Reprico, renglones antes del descuento).
+  eq(ppTotalDeLectura(ppLecturaKalir({ lineas: [{ descripcion: "a", total: 28.56 }], subtotal: 23.42, impuesto: 0, total: 23.42 })).monto, "");
+  // El total que no da con el subtotal + impuesto tampoco.
+  eq(ppTotalDeLectura(ppLecturaKalir({ lineas: [{ descripcion: "a", total: 35.27 }], subtotal: 33.88, impuesto: 1.00, total: 35.27 })).monto, "");
+});
+test("facturas de compra: lo del número de inventario no va a pagos y baja en su carpeta", () => {
+  // Diba (11-dic-2026): las del 6229-2026 son para registrar la compra en el inventario, no para pagar.
+  eq(ppEsCompra({ de:"50762292026" }), true);
+  eq(ppEsCompra({ de:"50760449399" }), false, "los demás números siguen yendo a pagos");
+  eq(ppEsCompra({ de:"50762292026", destino:"pagar" }), false, "«Es para pagar» la devuelve a pagos");
+  eq(ppEsCompra({ de:"50760449399", destino:"compra" }), true);
+  const F32 = n => String(n).repeat(32).slice(0, 32);
+  const lec = (prov, num, tot) => ({ cliente:"FARMACIA SOLDEMI", proveedor:prov, numero:num, fecha:"2026-12-10", total:tot, lineas:[] });
+  const c = { plantilla:[], bajados:[], planillas:[], pagos:[], pagadas:[], regpagos:[], estprov:[], envios:[],
+    bandeja:[ { id:"wa-50762292026-934", data:{ de:"50762292026", foto:F32("a"), recibido:"2026-12-11 15:25", lectura:lec("Compañía Astor, S.A.", "7000250496", 1083.02) } },
+              { id:"wa-50760449399-925", data:{ de:"50760449399", foto:F32("b"), recibido:"2026-12-11 10:00", lectura:lec("Uno", "1", 5) } } ] };
+  const it = arcInventario(c, ["SOLDEMI", "FARMACIA"]);
+  eq(arcRutas(it.map(x => Object.assign({}, x, { ext:"jpg" }))).join(" | "),
+     "FACTURAS DE COMPRA/SOLDEMI/2026-12-10 COMPAÑÍA ASTOR, S.A 7000250496.jpg | FACTURAS/SOLDEMI/2026-12-10 UNO 1.jpg");
+  eq(it[0].compartido, "2026-12-11 15:25");
+  // La misma factura mandada dos veces se marca.
+  const mk = (id, prov, num, tot) => ppCompraDeDoc(id, { de:"50762292026", recibido:id, lectura:lec(prov, num, tot) });
+  const g = cmpAgrupar([mk("b", "FERVAL", "0000023861", 171.27), mk("a", "FERVAL", "23861", 171.27)], ["SOLDEMI", "FARMACIA"]);
+  eq(g[0].empresa, "SOLDEMI"); eq(g[0].compras.map(x => x.id + (x.repetida ? "*" : "")).join(), "b*,a", "la que llegó después es la repetida");
+});
+test("FARMACIA SOLDEMY (con Y) también es SOLDEMI", () => {
+  const emps = ["FARMACIA", "SOLDEMI", "SHOPPING"];
+  eq(ppEmpresaDeTexto("9225 | FARMACIA SOLDEMY", emps).empresa, "SOLDEMI");
+  eq(ppEmpresaDeTexto("FARMACIA", emps).empresa, "FARMACIA", "la FARMACIA sola sigue siendo FARMACIA");
+});
 test("sin detalle legible el total se propone, pero avisando que no se pudo comprobar", () => {
   const t = ppTotalDeLectura(ppLecturaKalir({ lineas: [] }));
   eq(t.monto, "15.00"); eq(/no se pudo comprobar/.test(t.aviso), true);
@@ -7681,7 +7718,7 @@ test("estados de proveedores: el ZIP va por proveedor y se abre bien", () => {
 });
 test("menú: los estados de proveedores en su bloque y el buzón bancario en Conciliaciones", () => {
   eq(MENU_BLOQUES.map(b => b.titulo + ":" + b.modulos.join(",")).join(" | "),
-    "Conciliaciones:modulo1,modulo2,modulo3 | Pagos:modulo4,modulo5,modulo7 | Estados de cuenta:modulo6 | Facturas:");
+    "Conciliaciones:modulo1,modulo2,modulo3 | Pagos:modulo4,modulo5,modulo7 | Estados de cuenta:modulo6 | Facturas:compras");
 });
 
 test("registro de plantilla de pagos: una carpeta con ese nombre y una subcarpeta por empresa", () => {

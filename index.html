@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.09a";
+var APP_VERSION = "2026.12.11b";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -8132,6 +8132,7 @@ function ppEnEdicion(){
 // Algo cambió en la base (lo cambió otra persona, o la tarea que lee WhatsApp): se redibuja, salvo que
 // alguien esté escribiendo en un campo — ahí se espera a que salga, para no borrarle lo que teclea.
 function ppAlCambiarBase(){
+  if(STATE.view==="compras"){ renderCompras(); return; }
   if(STATE.view!=="modulo4") return;
   if(ppEnEdicion()){
     PP_BASE.redibujoPendiente = true;
@@ -8204,11 +8205,29 @@ function ppAlLlegarPagadas(snap){
 }
 // Las facturas que dejó la tarea que lee WhatsApp. Lo que trae cada una es una LECTURA, igual de poco
 // confiable que la de una foto elegida a mano: pasa por ppNormalizarLectura y por el mismo cruce.
+/* Facturas de COMPRA para inventario (Diba, 11-dic-2026): lo que manda el 6229-2026 es para registrar la compra
+   en el inventario, no para pagar. Llega por la misma tarea y queda en la misma colección `bandeja`, pero no
+   entra a «Facturas por revisar»: se ve en «Facturas de compra» (bloque Facturas) y baja a la PC en
+   FACTURAS DE COMPRA/<EMPRESA>/. La lectura se conserva para cuando se arme el pago a crédito.
+   `destino` en el documento manda sobre el número: "pagar" la devuelve a «Facturas por revisar». */
+var PP_TELEFONOS_COMPRA = ["50762292026"];
+function ppEsCompra(x){
+  if(!x || typeof x!=="object") return false;
+  if(x.destino==="pagar") return false;
+  if(x.destino==="compra") return true;
+  return PP_TELEFONOS_COMPRA.indexOf(String(x.de||"").replace(/\D/g, ""))!==-1;
+}
+function ppCompraDeDoc(id, x){
+  var foto = ppFotoId(x.foto);
+  return { id:id, crudo:x, nombre:ppLimpio(x.nombre||x.de||"WhatsApp"), de:ppLimpio(x.de||""), recibido:ppLimpio(x.recibido||""),
+           nota:ppLimpio(x.nota||""), foto:foto, lectura:ppNormalizarLectura(x.lectura) };
+}
 function ppAlLlegarBandeja(snap){
-  var m = STATE.mod4, antes = {}, items = [];
+  var m = STATE.mod4, antes = {}, items = [], compras = [];
   (m.bandeja||[]).forEach(function(it){ antes[it.id] = it; });
   snap.docs.forEach(function(d){
     var x = d.data(); if(!x || typeof x!=="object") return;
+    if(ppEsCompra(x)){ compras.push(ppCompraDeDoc(d.id, x)); return; }
     var firma = JSON.stringify(x.lectura||null), prev = antes[d.id];
     if(prev && prev.firma===firma){ items.push(prev); return; }      // se conserva lo que ya se le estaba corrigiendo
     var foto = ppFotoId(x.foto);
@@ -8216,7 +8235,8 @@ function ppAlLlegarBandeja(snap){
                  nota:ppLimpio(x.nota||""), foto:foto, mini: foto ? "/_blob/"+foto : "", estado:"leída", lectura:ppNormalizarLectura(x.lectura), cruce:null, form:null, error:"" });
   });
   items.sort(function(a,b){ return a.recibido<b.recibido ? -1 : a.recibido>b.recibido ? 1 : (a.id<b.id ? -1 : 1); });
-  m.bandeja = items;
+  compras.sort(function(a,b){ return a.recibido<b.recibido ? 1 : a.recibido>b.recibido ? -1 : (a.id<b.id ? -1 : 1); });
+  m.bandeja = items; m.compras = compras;
   ppAlCambiarBase();
 }
 function ppIniciarBase(){
@@ -8290,6 +8310,74 @@ function ppPareceplantilla(texto){
   return String(texto||"").split(/\r?\n/).some(function(l){ return /^\s*\d{5,}\s*,\s*\S/.test(l); });
 }
 // Redibuja el módulo sin mover la pantalla: al guardar una línea de la tabla no se vuelve arriba.
+/* «Facturas de compra»: las de inventario, por empresa. Usa la misma base que el módulo 4 (bandeja + plantilla
+   para reconocer la empresa). La misma factura mandada dos veces (mismo proveedor, número y total) se marca. */
+function cmpAgrupar(compras, empresas){
+  var g = {}, vistas = {};
+  compras.slice().reverse().forEach(function(c){
+    var L = c.lectura || {}, k = [ppMayus(L.proveedor||""), ppClaveFactura(L.numero||""), L.total].join("|");
+    c.repetida = !!(L.numero && vistas[k]); vistas[k] = true;
+  });
+  compras.forEach(function(c){
+    var emp = ppEmpresaDeTexto((c.lectura||{}).cliente, empresas||[]).empresa || "";
+    (g[emp] = g[emp] || { empresa:emp, compras:[] }).compras.push(c);
+  });
+  return Object.keys(g).sort(function(a, b){ return a===b ? 0 : !a ? 1 : !b ? -1 : a<b ? -1 : 1; }).map(function(k){ return g[k]; });
+}
+function renderCompras(){
+  var m = STATE.mod4, B = PP_BASE;
+  ppIniciarBase();
+  var crumb = '<div class="crumb"><button id="backBtnC">← Menú</button><span>/</span><span>Facturas de compra</span></div>';
+  if(B.estado==="local"){
+    app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">COMPRAS</span> Solo dentro de claude.ai</h3><p class="desc">Las facturas de compra llegan por WhatsApp a la base compartida de la página, que existe solo dentro de claude.ai.</p></div>';
+    document.getElementById("backBtnC").onclick = function(){ STATE.view="menu"; render(); };
+    return;
+  }
+  if(!ppBaseLista()){
+    app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">COMPRAS</span> Conectando con la base compartida…</h3><p class="desc">'+esc(B.error || "Un momento.")+'</p></div>';
+    document.getElementById("backBtnC").onclick = function(){ STATE.view="menu"; render(); };
+    return;
+  }
+  if(m.plantilla===undefined) ppReleer();
+  var compras = m.compras || [], grupos = cmpAgrupar(compras, m.plantilla ? m.plantilla.empresas : []);
+  var h = '<div class="stage"><h3><span class="tag">COMPRAS</span> Facturas de compra para inventario</h3>' +
+    '<p class="desc">Las facturas que se mandan al WhatsApp para registrar la compra en el inventario, no para pagar. Llegan solas por número ('+PP_TELEFONOS_COMPRA.map(function(t){ return esc(t.replace(/^507/, "").replace(/(\d{4})(\d{4})/, "$1-$2")); }).join(", ")+') y bajan a la PC en la carpeta «FACTURAS DE COMPRA», una por empresa. Si una es para pagar, «Es para pagar» la pasa a la Plantilla de pagos STG.</p>' +
+    (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') +
+    (compras.length ? '' : '<div class="empty-skip">Todavía no llegó ninguna.</div>') +
+    grupos.map(function(g){
+      return '<div style="border-top:1px solid var(--line);padding:12px 0"><b>'+esc(g.empresa || "Sin empresa")+'</b> <span class="cg-note">· '+g.compras.length+' factura'+(g.compras.length===1?'':'s')+'</span>' +
+        '<div style="overflow-x:auto"><table class="ret-tabla pp-tabla" style="margin-top:6px"><thead><tr><th>Proveedor</th><th>Factura</th><th>Fecha</th><th style="text-align:right">Total</th><th>Llegó</th><th></th></tr></thead><tbody>' +
+        g.compras.map(function(c){
+          var L = c.lectura || {}, t = ppTotalDeLectura(L);
+          return '<tr'+(c.repetida?' style="opacity:.55"':'')+'><td>'+esc(L.proveedor||"¿?")+(c.repetida?' <span class="cg-note">(repetida)</span>':'')+(c.nota?'<div class="cg-note">«'+esc(c.nota)+'»</div>':'')+'</td>' +
+            '<td>'+esc(L.numero||"—")+'<div class="cg-note">'+esc(L.tipo||"")+'</div></td><td style="white-space:nowrap">'+esc(L.fecha||"")+'</td>' +
+            '<td style="text-align:right;white-space:nowrap">'+(t.monto ? fmt(parseFloat(t.monto)) : (L.total!==null && L.total!==undefined ? fmt(L.total)+'<div class="cg-note">sin comprobar</div>' : '—'))+'</td>' +
+            '<td style="white-space:nowrap">'+esc(arcCompartidoTexto(arcCompartido(c.recibido)))+'</td>' +
+            '<td style="white-space:nowrap;text-align:right">'+(c.foto?'<a class="btn-export" href="/_blob/'+c.foto+'" target="_blank" rel="noopener">Foto</a> ':'') +
+              '<button class="btn-plegar cmp-pagar" data-id="'+rbAtr(c.id)+'" title="Pasarla a «Facturas por revisar» de la Plantilla de pagos STG">Es para pagar</button> ' +
+              '<button class="btn-plegar cmp-quitar" data-id="'+rbAtr(c.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
+        }).join("") + '</tbody></table></div></div>';
+    }).join("") + '</div>';
+  app.innerHTML = headerHtml() + crumb + h;
+  document.getElementById("backBtnC").onclick = function(){ STATE.view="menu"; render(); };
+  function porId(id){ return compras.filter(function(c){ return c.id===id; })[0]; }
+  app.querySelectorAll(".cmp-pagar").forEach(function(b){
+    b.onclick = function(){
+      var c = porId(b.getAttribute("data-id")); if(!c) return;
+      confirmar("¿Pasar la factura "+((c.lectura||{}).numero||"")+" de "+((c.lectura||{}).proveedor||"")+" a «Facturas por revisar» para pagarla? Deja de estar en Facturas de compra.").then(function(ok){
+        if(ok) ppEscribir("bandeja/"+c.id, Object.assign({}, c.crudo, { destino:"pagar" }));
+      });
+    };
+  });
+  app.querySelectorAll(".cmp-quitar").forEach(function(b){
+    b.onclick = function(){
+      var c = porId(b.getAttribute("data-id")); if(!c) return;
+      confirmar("¿Quitar la factura "+((c.lectura||{}).numero||"")+" de "+((c.lectura||{}).proveedor||"")+" para todo el equipo? Si todavía no se bajó a la PC, se pierde.").then(function(ok){
+        if(ok) ppEscribir("bandeja/"+c.id, null);
+      });
+    };
+  });
+}
 function ppRedibujar(){
   var y = (typeof window!=="undefined" && typeof window.scrollY==="number") ? window.scrollY : null;
   renderModulo4();
@@ -9042,7 +9130,8 @@ var PP_RAZONES = {
   "NATURAL": ["NATURAL PRODUCTOS AGRICOLAS"],
   // FARMACIA y SOLDEMI son la misma empresa, Farmacia Soldemi (Diba, 3-dic-2026). Sin esto, «FARMACIA SOLDEMI»
   // nombraba a las dos y quedaba sin empresa; va a SOLDEMI, que es como la nombran la planilla y las facturas.
-  "SOLDEMI": ["FARMACIA SOLDEMI"]
+  // «SOLDEMY» con Y: así la imprime Ferval (11-dic-2026) y caía en FARMACIA.
+  "SOLDEMI": ["FARMACIA SOLDEMI", "FARMACIA SOLDEMY", "SOLDEMY"]
 };
 /* ¿Qué empresa de la plantilla nombra este texto? → { empresa, posibles }.
    "BLVD Quinta Ave" nombra a BLVD. Si nombra a dos y una contiene a la otra gana la más larga
@@ -9091,6 +9180,11 @@ function ppTotalDeLectura(L){
     ? Math.round(conTotal.reduce(function(a,l){ return a+l.total; }, 0)*100)/100 : null;
   var base = L.subtotal!==null ? L.subtotal : suma;
   if(base===null) return { monto:L.total.toFixed(2), aviso:"El total ("+fmt(L.total)+") no se pudo comprobar contra el detalle de la factura: comparalo con la foto." };
+  // Renglones con el ITBMS ya incluido (Intermedic, 11-dic-2026): no dan el subtotal, pero sí el total, y el
+  // subtotal más el impuesto también da el total. Son dos lecturas independientes que coinciden: vale.
+  if(suma!==null && L.subtotal!==null && !igual(suma, L.subtotal) && L.impuesto>0 && igual(suma, L.total) &&
+     igual(Math.round((L.subtotal + L.impuesto)*100)/100, L.total))
+    return { monto:L.total.toFixed(2), aviso:"Los renglones ya traen el impuesto: suman el total ("+fmt(L.total)+"), igual que el subtotal más el ITBMS." };
   if(suma!==null && L.subtotal!==null && !igual(suma, L.subtotal))
     return { monto:"", aviso:"Los renglones suman "+fmt(suma)+" y el subtotal leído es "+fmt(L.subtotal)+": algún número se leyó mal. Escribí el monto mirando la foto." };
   var esperado = Math.round((base + (L.impuesto||0))*100)/100;
@@ -11605,7 +11699,7 @@ function renderModulo7(){
      guarda el id de la foto (el asset sigue en el almacén de la página).
    - La planilla repetida (misma empresa, fecha y totales) no se baja dos veces. */
 var ARC = { estado:"", cargando:false, items:null, error:"", bajando:false, ok:"" };
-var ARC_CARPETAS = ["PLANILLAS", "FACTURAS", RG_CARPETA, "ESTADOS DE CUENTA", "ESTADOS BANCARIOS"];
+var ARC_CARPETAS = ["PLANILLAS", "FACTURAS", "FACTURAS DE COMPRA", RG_CARPETA, "ESTADOS DE CUENTA", "ESTADOS BANCARIOS"];
 function arcExt(mime){
   var t = String(mime||"").toLowerCase();
   return /png/.test(t) ? "png" : /jpe?g/.test(t) ? "jpg" : /webp/.test(t) ? "webp" : /pdf/.test(t) ? "pdf" : /heic/.test(t) ? "heic" : "bin";
@@ -11648,6 +11742,15 @@ function arcInventario(c, empresas){
           base:"PLANILLAS/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+L.fecha+(dec ? " XIII MES " : " PLANILLA ")+epNombreSeguro(emp, "SIN EMPRESA")+(dec ? "" : " "+(dia<=15?"1RA":"2DA")+" QUINCENA"),
           ext:"pdf", compartido:arcCompartido(x.recibido), fuente:{ tipo:"blob", id:foto } });
   });
+  // Facturas de compra (inventario): aparte, en su carpeta.
+  function compra(x, L){
+    var foto = ppFotoId(x.foto); if(!foto || fotos[foto]) return;
+    var emp = arcEmpresa(L.cliente, empresas, false), fecha = epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10);
+    var it = fotos[foto] = { clave:"foto-"+foto, carpeta:"FACTURAS DE COMPRA", empresa:emp, fuente:{ tipo:"blob", id:foto }, ext:"", compartido:arcCompartido(x.recibido),
+      base:"FACTURAS DE COMPRA/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+[fecha || "sin fecha", epNombreSeguro(String(L.proveedor||"").toUpperCase(), "PROVEEDOR"), L.numero ? epNombreSeguro(L.numero) : ""].filter(Boolean).join(" ") };
+    it.bajado = !!bajados[it.clave];
+    out.push(it);
+  }
   // Facturas: una por foto, venga de la bandeja, de pendientes o de pagadas (gana la que más sabe).
   function factura(foto, emp, prov, num, fecha, bajado, compartido){
     foto = ppFotoId(foto); if(!foto) return;
@@ -11659,12 +11762,14 @@ function arcInventario(c, empresas){
     it.bajado = it.bajado || !!bajados[it.clave] || !!bajado;
   }
   (c.bandeja||[]).forEach(function(d){ var x = d.data||{}, L = x.lectura||{};
+    if(ppEsCompra(x)){ compra(x, L); return; }
     factura(x.foto, arcEmpresa(L.cliente, empresas, false), L.proveedor, L.numero, epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10), false, arcCompartido(x.recibido)); });
   (c.pagos||[]).forEach(function(d){ var x = d.data||{};
     factura(x.foto, cbEmpresa(x.empresa), x.enLaFoto || x.nombre, x.factura, arcFechaDeTs(x.ts), false, arcCompartido(x.recibido, x.creado || x.ts)); });
   (c.pagadas||[]).forEach(function(d){ var x = d.data||{};
     factura(x.foto, cbEmpresa(x.empresa), x.proveedor || x.nombre, x.factura, epFechaValida(x.fecha) ? x.fecha : "", false, arcCompartido(x.recibido)); });
   Object.keys(fotos).forEach(function(k){ var it = fotos[k];
+    if(it.carpeta==="FACTURAS DE COMPRA") return;
     var emp = epNombreSeguro(it.empresa, "SIN EMPRESA");
     it.empresa = it.empresa || "";
     it.base = "FACTURAS/"+emp+"/"+[it.fecha || "sin fecha", epNombreSeguro(String(it.prov||"").toUpperCase(), "PROVEEDOR"), it.num ? epNombreSeguro(it.num) : ""].filter(Boolean).join(" ");
@@ -12183,6 +12288,7 @@ function render(){
   if(STATE.view==="modulo5") return renderModulo5();
   if(STATE.view==="modulo6") return renderModulo6();
   if(STATE.view==="modulo7") return renderModulo7();
+  if(STATE.view==="compras") return renderCompras();
   if(STATE.view==="archivo"){ ARC.items = null; ARC.ok = ""; return renderArchivo(); }
 }
 
@@ -12252,7 +12358,12 @@ function renderMenu(){
     {id:"modulo6", nombre:"Estados de cuenta de proveedores",
       desc:"Los estados de cuenta que mandan los proveedores por WhatsApp, por empresa y proveedor, con fecha de corte y saldo. Se bajan en un ZIP por empresa.",
       enabled:true, icon:"📂", iconBg:"var(--accent-green-bg)", tag:TAG_REVISION,
-      tagText:"Excel y PDF", action:"Abrir"}
+      tagText:"Excel y PDF", action:"Abrir"},
+    // Diba (11-dic-2026): las facturas que se mandan para registrar la compra en el inventario, no para pagar.
+    {id:"compras", nombre:"Facturas de compra",
+      desc:"Las facturas para registrar la compra en el inventario, que llegan por WhatsApp. Por empresa, y a la PC en la carpeta «Facturas de compra».",
+      enabled:true, icon:"📦", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
+      tagText:"fotos de WhatsApp", action:"Abrir"}
   ];
   // El menú en bloques (Diba, 2-dic-2026): Conciliaciones, Pagos, Estados de cuenta y Facturas (vacío por ahora).
   var porId = {}; mods.forEach(function(m){ porId[m.id] = m; });
@@ -12272,7 +12383,7 @@ var MENU_BLOQUES = [
   { titulo:"Conciliaciones", modulos:["modulo1", "modulo2", "modulo3"] },
   { titulo:"Pagos", modulos:["modulo4", "modulo5", "modulo7"] },
   { titulo:"Estados de cuenta", modulos:["modulo6"] },
-  { titulo:"Facturas", modulos:[], vacio:"En preparación." }
+  { titulo:"Facturas", modulos:["compras"] }
 ];
 function tarjetaModulo(m){
     var el = document.createElement("div");
