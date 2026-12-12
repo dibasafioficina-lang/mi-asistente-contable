@@ -7597,6 +7597,20 @@ test("conciliación bancaria: la casilla que se propone sale del contenido del a
 });
 
 
+test("préstamos bancarios: el desglose va por el buzón, se agrupa por empresa y baja a PRESTAMOS", () => {
+  // Diba (12-dic-2026): los desgloses de préstamo que mandó por WhatsApp no se bajaban; reemplazan a «Retenciones a empleados».
+  const mk = (id, empresa, casilla, nombre, ts, nota) => ({ id, data:{ empresa, mes:"2026-12", casilla, nombre, tam:10, partes:1, ts, nota } });
+  const crudos = [ mk("wa-50762292831-884", "PANAFRUIT", "prestPdf", "Prestamo 010503608050.pdf", 2, "Llegó por WhatsApp el 2026-12-11 12:13"),
+                   mk("wa-50762292831-883", "CALIZAS", "prestPdf", "Prestamo 010011804514.pdf", 1, "Llegó por WhatsApp el 2026-12-11 12:13"),
+                   mk("wa-50760449399-576", "BLVD", "estPdf", "St Georges 1 al 04-12-2026.pdf", 3, "") ];
+  const envios = crudos.map(d => cbEnvioValido(d.id, d.data));
+  eq(envios.every(Boolean), true, "la casilla prestPdf es válida");
+  eq(cbNombreCasilla("prestPdf"), "Desglose de préstamo");
+  eq(prAgrupar(envios).map(g => g.empresa + ":" + g.docs.length).join(), "CALIZAS:1,PANAFRUIT:1", "solo los préstamos, por empresa");
+  const it = arcInventario({ plantilla:[], bajados:[], planillas:[], bandeja:[], pagos:[], pagadas:[], regpagos:[], estprov:[], envios:crudos }, []);
+  eq(arcRutas(it).join(" | "), "PRESTAMOS/PANAFRUIT/2026-12-11 Prestamo 010503608050.pdf | PRESTAMOS/CALIZAS/2026-12-11 Prestamo 010011804514.pdf | ESTADOS BANCARIOS/BLVD/2026-12/Estado de cuenta en PDF - St Georges 1 al 04-12-2026.pdf");
+});
+
 test("conciliación bancaria: el PDF de la banca (WhatsApp) entra al buzón, no va al conciliador y baja a la PC", () => {
   // Diba (4-dic-2026): mandaron por WhatsApp los «Resumen de su Cuenta» de St. Georges y no aparecían.
   const mk = (id, casilla, nombre, ts) => cbEnvioValido(id, { empresa:"BLVD", mes:"2026-12", casilla, nombre, tam:10, partes:1, ts });
@@ -7718,7 +7732,7 @@ test("estados de proveedores: el ZIP va por proveedor y se abre bien", () => {
 });
 test("menú: los estados de proveedores en su bloque y el buzón bancario en Conciliaciones", () => {
   eq(MENU_BLOQUES.map(b => b.titulo + ":" + b.modulos.join(",")).join(" | "),
-    "Conciliaciones:modulo1,modulo2,modulo3 | Pagos:modulo4,modulo5,modulo7 | Estados de cuenta:modulo6 | Facturas:compras");
+    "Conciliaciones:modulo1,prestamos,modulo3 | Pagos:modulo4,modulo5,modulo7 | Estados de cuenta:modulo6 | Facturas:compras");
 });
 
 test("registro de plantilla de pagos: una carpeta con ese nombre y una subcarpeta por empresa", () => {

@@ -50,7 +50,7 @@ Verifica su propia lectura contra los totales que el navegador declara al pie (`
 
 Cada módulo sigue la misma plantilla: N espacios de carga de Excel (identificados con nombre/patrón esperado + estado "Sin subir"/"Subido: [nombre]"), detección automática de columnas por nombre de encabezado (tolerante a acentos/mayúsculas, soporta encabezados en 1 o 2 filas), lógica de comparación propia del módulo, y un checklist de hallazgos agrupado por paso/etapa, exportable a Excel (columnas: paso, fecha, banco/cuenta, hallazgo, fuente, corregido).
 
-**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulos 1, 2 y el buzón bancario 3), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) y 4 Facturas (Facturas de compra, desde el 11-dic-2026). Un módulo nuevo se suma en `mods` y en su bloque.
+**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulo 1, Préstamos bancarios —en lugar del 2 desde el 12-dic-2026— y el buzón bancario 3), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) y 4 Facturas (Facturas de compra, desde el 11-dic-2026). Un módulo nuevo se suma en `mods` y en su bloque.
 
 Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pendientes (1), multi-etapa (varios, con pasos encadenados).
 
@@ -59,7 +59,8 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 | # | Nombre | Estado |
 |---|--------|--------|
 | 1 | Conciliador Caja y Banco | Construido — ver PRD específico abajo |
-| 2 | Revisión de movimientos pendientes | Pendiente de definir |
+| 2 | Retenciones a empleados | Fuera del menú desde el 12-dic-2026 (Diba): su lugar lo ocupa «Préstamos bancarios». El código sigue, sin acceso |
+| — | Préstamos bancarios | Construido (12-dic-2026) — los desgloses de préstamos de cada empresa con los bancos. Ver abajo |
 | 3 | Conciliación bancaria | Construido (1-dic-2026) — buzón donde el equipo manda los archivos del mes y quien concilia los carga en el Módulo 1. Reemplaza al «Conciliador de auxiliares». Ver abajo |
 | 4 | Plantilla de pagos STG | Construido — plantilla madre compartida y editable, generador del archivo, lectura de facturas desde fotos y entrada automática desde WhatsApp. Ver abajo |
 | 5 | Plantilla de pagos Banistmo | Retenciones de planilla (plantilla general, 26-nov-2026) y lectura de la planilla en PDF que llega por WhatsApp, con el archivo de retenciones y el de salarios aparte (30-nov-2026). Pendiente: los pagos a proveedores por Banistmo. Ver abajo |
@@ -120,6 +121,8 @@ Pedido de Diba (3-dic-2026): todo lo que el equipo sube o manda por WhatsApp se 
 | `REGISTRO DE PLANTILLA DE PAGOS/<EMPRESA>/…` | lo subido en el módulo 7 **y cada plantilla de pago al bajarla** (STG y Banistmo, retenciones y salarios: `rgGuardarCopia`) |
 | `ESTADOS DE CUENTA/<EMPRESA>/<PROVEEDOR>/…` | módulo 6 |
 | `ESTADOS BANCARIOS/<EMPRESA>/<AAAA-MM>/…` | el buzón del módulo 3 |
+| `FACTURAS DE COMPRA/<EMPRESA>/…` | las facturas de inventario |
+| `PRESTAMOS/<EMPRESA>/…` | los desgloses de préstamos bancarios |
 
 - **Por defecto baja solo lo nuevo**: lo bajado queda en `bajados/<clave>` `{ts}`, anotado después de que el ZIP se entregó. La clave de una factura es su foto (`foto-<id>`): la misma foto pasa de la bandeja a pendientes y a pagadas y no se baja tres veces.
 - `arcInventario` es puro (se prueba sin base): recibe las colecciones crudas y devuelve qué va y dónde; `arcRutas` desempata nombres repetidos.
@@ -129,6 +132,15 @@ Pedido de Diba (3-dic-2026): todo lo que el equipo sube o manda por WhatsApp se 
 - **Aviso en el menú** (Diba, 3-dic-2026): junto al botón, «🔔 N nuevos para bajar» (`arcVigilar`, `arcContarNuevos`). Escucha en vivo las mismas colecciones que el inventario y cuenta con `arcInventario`, así coincide con «Bajar lo nuevo»; hasta tener todas (incluida `bajados`) no muestra nada, para no dar un aviso falso.
 - **En la PC de Diba el ZIP se extrae solo** (3-dic-2026): `herramientas/instalar-tarea-carpeta.ps1` se pega una vez en PowerShell y crea la tarea de Windows «Mi Asistente Contable - pasar ZIP a la carpeta», que cada 10 minutos busca en Descargas, en el Escritorio y en `Escritorio\Mi Asistente contable` (ahí los guardó Diba el 3-dic-2026 y quedaban sin extraer) los ZIP de la app (`MI ASISTENTE CONTABLE*`, `ESTADOS DE CUENTA*`, `REGISTRO DE PLANTILLA DE PAGOS*`), los extrae en `Documentos\Mi Asistente contable`, mueve cada ZIP a `_zips procesados` y anota en `_registro.txt`. Espera un minuto a que el ZIP termine de bajar. Se quita desde el Programador de tareas.
 - **Remote Control no sirvió** (3-dic-2026): la carpeta aparece en la lista de la PC de Diba (DESKTOP-G52S1MB), pero la app de Windows, aun actualizada, no la ofrece a las sesiones en la nube. Por eso la copia directa desde Claude no está armada; si una versión futura lo permite, se puede revisar con `list_computer_folders`.
+
+### Préstamos bancarios
+
+Pedido de Diba (12-dic-2026): los desgloses de préstamo que mandó por WhatsApp (6 PDF escaneados, la «Consulta Histórica a Transacciones de Contratos» de Natural, Calizas y Panafruit, y el detalle de dos préstamos de St. Georges de Tejar) no aparecían: la tarea los saltaba. Ocupan en el menú el lugar de «Retenciones a empleados».
+
+- Viajan por el **buzón bancario**: `envios` con casilla `prestPdf` («Desglose de préstamo», en `CB_SOLO_CARPETA`) y los trozos en `partes`; se guardan con `cbGuardarEnvio`, la misma escritura del módulo 3. El módulo 3 **no** los lista ni los ofrece en su desplegable.
+- Vista `prestamos` (`renderPrestamos`, `prAgrupar`): por empresa, con quién lo mandó y cuándo, Descargar y ✕; se puede subir un PDF a mano con empresa y nota.
+- **A la PC** en `PRESTAMOS/<EMPRESA>/<fecha en que se compartió> Prestamo <número>.pdf`.
+- **Por WhatsApp**: paso b3 de las instrucciones **v8** de la tarea (el PDF suele venir escaneado y girado: se lee como imagen).
 
 ### Facturas de compra (inventario)
 
