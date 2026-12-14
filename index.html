@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.14b";
+var APP_VERSION = "2026.12.14c";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10317,6 +10317,7 @@ function rpAlLlegarPlanillas(snap){
   snap.docs.forEach(function(d){
     var x = d.data(); if(!x || typeof x!=="object" || !x.lectura || typeof x.lectura!=="object") return;
     ps.push({ id:d.id, crudo:x, lectura:x.lectura, nombre:ppLimpio(x.nombre||x.de||""), recibido:ppLimpio(x.recibido||"").slice(0,20),
+              cerrada:x.cerrada===true,
               archivo:ppFotoId(x.archivo), pagadas:Array.isArray(x.pagadas) ? x.pagadas.filter(function(k){ return typeof k==="string"; }) : [],
               monday: x.monday && typeof x.monday==="object" ? { fecha:ppLimpio(x.monday.fecha||"").slice(0,40), tablero:ppLimpio(x.monday.tablero||"").slice(0,80), tarea:ppLimpio(x.monday.tarea||"").slice(0,200) } : null,
               descargas:Array.isArray(x.descargas) ? x.descargas.filter(function(z){ return z && typeof z==="object"; }).map(function(z){ return { tipo:z.tipo==="salarios" ? "salarios" : "retenciones", banco:z.banco==="STG" ? "STG" : "Banistmo", fecha:ppLimpio(z.fecha||"").slice(0,40), archivo:ppLimpio(z.archivo||"").slice(0,120), total:Number(z.total)||0 }; }) : [] });
@@ -10325,6 +10326,32 @@ function rpAlLlegarPlanillas(snap){
   STATE.mod5.planillas = ps;
   if(!snap.metadata || snap.metadata.fromCache!==true) RB_BASE.listo.planillas = true;
   rbAlCambiarBase();
+}
+/* Planilla terminada (Diba, 14-dic-2026: «cuando se generan las plantillas, bórralo de la base»): ya salió en
+   archivo todo lo que se paga, sin pendientes. Entonces se anota `terminada` y, cuando además su PDF ya bajó a la
+   PC, el documento se reemplaza por una FICHA: empresa, fecha y totales, sin empleados ni PDF. La ficha se queda
+   para que `rpRepetidaDe` siga bloqueando la misma planilla mandada otra vez; no se muestra como tarjeta. */
+function rpPlanillaTerminada(R){
+  return !!R && !R.errores.length && !R.pendientes.length && !R.externas.length && !R.internas.length && !R.salarios.length;
+}
+function rpFichaCerrada(x){
+  var L = (x && x.lectura) || {}, T = L.totales && typeof L.totales==="object" ? L.totales : {}, t = {};
+  Object.keys(T).forEach(function(k){ if(typeof T[k]==="number") t[k] = T[k]; });
+  return { lectura:{ empresa:typeof L.empresa==="string" ? L.empresa : "", fecha:typeof L.fecha==="string" ? L.fecha : "", tipo:L.tipo==="decimo" ? "decimo" : "", totales:t },
+           cerrada:true, terminada:Number(x.terminada)||Date.now(), nombre:x.nombre||"", de:x.de||"", recibido:x.recibido||"", mensaje:x.mensaje||0,
+           descargas:Array.isArray(x.descargas) ? x.descargas : [], pagadas:[], archivo:"" };
+}
+function rpRevisarCierre(p){
+  if(!rbCompartida() || p.cerrada) return Promise.resolve();
+  var R = rpArmarPlanilla(p.lectura, rbFilas(), rpInternas(), p.pagadas, rpColaboradores(), rpCheques());
+  if(!rpPlanillaTerminada(R)) return Promise.resolve();
+  p.crudo = Object.assign({}, p.crudo, { terminada:Date.now() });
+  return rbEscribir("planillas/"+p.id, p.crudo).then(function(){ return arcDb(); }).then(function(db){
+    if(!db) return;
+    return db.doc("bajados/planillas-"+p.id).get().then(function(d){
+      if(d && d.exists) return rbEscribir("planillas/"+p.id, rpFichaCerrada(p.crudo));
+    });
+  }).then(null, function(){});
 }
 function rpEscribirPlanilla(p){
   var d = Object.assign({}, p.crudo, { pagadas:p.pagadas, descargas:p.descargas });
@@ -10356,7 +10383,8 @@ function rpSufijo(p, ps){
 function rpConSufijo(nombre, suf){ return suf ? nombre.replace(/\.csv$/, suf+".csv") : nombre; }
 function rpPlanillasHtml(){
   var m = STATE.mod5, ps = m.planillas || [], gen = rbFilas(), internas = rpInternas(), colab = rpColaboradores();
-  if(!ps.length) return '<div class="stage"><h3><span class="tag">PLANILLAS</span> Planillas por pagar</h3><div class="empty-skip">No hay planillas. Llegan en PDF por el WhatsApp de la oficina y la tarea programada las deja acá.</div></div>';
+  var vis = ps.filter(function(p){ return !p.cerrada; });     // las cerradas son fichas: solo cuentan para «repetida»
+  if(!vis.length) return '<div class="stage"><h3><span class="tag">PLANILLAS</span> Planillas por pagar</h3><div class="empty-skip">No hay planillas. Llegan en PDF por el WhatsApp de la oficina y la tarea programada las deja acá.</div></div>';
   function tabla(items, cols){
     return '<div style="overflow-x:auto"><table class="ret-tabla pp-tabla"><tbody>' + items.map(function(it){
       return '<tr>' + cols.map(function(c){ return '<td'+(c.der?' style="text-align:right"':'')+'>'+c.f(it)+'</td>'; }).join("") + '</tr>';
@@ -10366,13 +10394,15 @@ function rpPlanillasHtml(){
   // se recoge por su cuenta (pedido de Diba, 30-nov-2026: con varias empresas, revisar de a una). Arrancan
   // recogidas; con una sola planilla, desplegada.
   var abiertas = m.planillasAbiertas = m.planillasAbiertas || {};
-  var orden = ps.map(function(p){ return { p:p, emp:rpEmpresaDeEncabezado(p.lectura && p.lectura.empresa) }; })
+  var orden = vis.map(function(p){ return { p:p, emp:rpEmpresaDeEncabezado(p.lectura && p.lectura.empresa) }; })
     .sort(function(a, b){ return a.emp<b.emp ? -1 : a.emp>b.emp ? 1 : (a.p.recibido<b.p.recibido ? 1 : -1); });
   return '<div class="stage"><h3><span class="tag">PLANILLAS</span> Planillas por pagar</h3>' +
     '<p class="desc">Cada planilla se comprueba contra sus propios totales antes de usarla. Van al archivo los préstamos que cuadran con la plantilla general y una línea por empresa que cobra (teléfono, refresquería, Son Import); los salarios, en su archivo aparte. Lo que no se puede probar queda pendiente con su alerta.</p>' +
-    (ps.length>1 ? '<div class="pp-acciones"><button class="btn-plegar" id="rpAbrirTodas">Desplegar todas</button><button class="btn-plegar" id="rpCerrarTodas">Recoger todas</button></div>' : '') +
+    (vis.length>1 ? '<div class="pp-acciones"><button class="btn-plegar" id="rpAbrirTodas">Desplegar todas</button><button class="btn-plegar" id="rpCerrarTodas">Recoger todas</button></div>' : '') +
     orden.map(function(o){
-      var p = o.p, R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas, colab, rpCheques()), abierta = ps.length===1 || !!abiertas[p.id];
+      var p = o.p, R = rpArmarPlanilla(p.lectura, gen, internas, p.pagadas, colab, rpCheques()), abierta = vis.length===1 || !!abiertas[p.id];
+      // Las que ya estaban pagadas del todo antes de esta regla se cierran solas al verlas (una vez por pestaña).
+      if(!p.crudo.terminada && !p._revisada && p.descargas.length && rpPlanillaTerminada(R)){ p._revisada = true; setTimeout(function(){ rpRevisarCierre(p); }, 0); }
       var titulo = (R.empresa || rpEmpresaDeEncabezado(p.lectura.empresa) || "Planilla") + (R.anio ? (R.decimo ? ' · XIII mes de '+PP_MESES[R.mes]+' '+R.anio : ' · '+(R.q===1?'1ª':'2ª')+' quincena de '+PP_MESES[R.mes]+' '+R.anio) : '') +
         (rpSufijo(p, ps) ? ' · planilla'+rpSufijo(p, ps).replace(" -","") : '') + (rpRepetidaDe(p, ps) ? ' · REPETIDA' : '');
       var rep = rpRepetidaDe(p, ps), suf = rpSufijo(p, ps);
@@ -10511,7 +10541,7 @@ function rpBind(){
           R.internas.forEach(function(g){ g.desglose.forEach(function(it){ p.pagadas.push(it.clave); }); });
           p.descargas.push({ tipo:"retenciones", fecha:f, archivo:nombre, total:total });
           rgGuardarCopia(R.empresa, "Banistmo", nombre, arch);
-          rpEscribirPlanilla(p);
+          rpEscribirPlanilla(p).then(function(){ return rpRevisarCierre(p); });
           rbAnotarGenerada(idp, { empresa:R.empresa, fecha:f, total:total + (ya ? ya.total : 0), lineas:rpLineasArchivo(R).length + (ya ? ya.lineas : 0), archivo:nombre, ts:hoy.getTime(), ids:ya ? ya.ids : [] });
           rbRedibujar();
         });
@@ -10533,7 +10563,7 @@ function rpBind(){
           salidos.forEach(function(s){ p.pagadas.push(s.clave); });
           p.descargas.push({ tipo:"salarios", banco:banco, fecha:f, archivo:nombre, total:total });
           rgGuardarCopia(R.empresa, stg ? "St. Georges" : "Banistmo", nombre, arch);
-          rpEscribirPlanilla(p); rbRedibujar();
+          rpEscribirPlanilla(p).then(function(){ return rpRevisarCierre(p); }); rbRedibujar();
         });
     };
   });
@@ -11856,36 +11886,40 @@ function arcInventario(c, empresas){
     var T = L.totales||{}, dec = L.tipo==="decimo", huella = [rpEmpresaDeEncabezado(L.empresa), L.fecha, dec ? "XIII" : "", T.ingreso, T.deduccion, T.retencion, T.bruto, T.ss, T.neto].join("|");
     if(huellas[huella]) return; huellas[huella] = true;
     var emp = arcEmpresa(L.empresa, empresas, true), dia = parseInt(L.fecha.slice(8), 10);
-    add({ clave:"planillas-"+d.id, carpeta:"PLANILLAS", empresa:emp,
+    add({ clave:"planillas-"+d.id, carpeta:"PLANILLAS", empresa:emp, borrar:x.terminada && !x.cerrada ? { planilla:{ ruta:"planillas/"+d.id, ficha:rpFichaCerrada(x) } } : null,
           base:"PLANILLAS/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+L.fecha+(dec ? " XIII MES " : " PLANILLA ")+epNombreSeguro(emp, "SIN EMPRESA")+(dec ? "" : " "+(dia<=15?"1RA":"2DA")+" QUINCENA"),
           ext:"pdf", compartido:arcCompartido(x.recibido), fuente:{ tipo:"blob", id:foto } });
   });
   // Facturas de compra (inventario): aparte, en su carpeta.
-  function compra(x, L){
-    var foto = ppFotoId(x.foto); if(!foto || fotos[foto]) return;
+  function compra(x, L, id){
+    var foto = ppFotoId(x.foto);
+    if(foto && fotos[foto] && fotos[foto].borrar && fotos[foto].borrar.docs) fotos[foto].borrar.docs.push("bandeja/"+id);
+    if(!foto || fotos[foto]) return;
     var emp = cmpEmpresaDe(x, L, []) || arcEmpresa(L.cliente, empresas, false), fecha = epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10);
-    var it = fotos[foto] = { clave:"foto-"+foto, carpeta:"FACTURAS DE COMPRA", empresa:emp, fuente:{ tipo:"blob", id:foto }, ext:"", compartido:arcCompartido(x.recibido),
+    var it = fotos[foto] = { clave:"foto-"+foto, carpeta:"FACTURAS DE COMPRA", empresa:emp, fuente:{ tipo:"blob", id:foto }, ext:"", compartido:arcCompartido(x.recibido), borrar:{ docs:["bandeja/"+id] },
       base:"FACTURAS DE COMPRA/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+[fecha || "sin fecha", epNombreSeguro(String(L.proveedor||"").toUpperCase(), "PROVEEDOR"), L.numero ? epNombreSeguro(L.numero) : ""].filter(Boolean).join(" ") };
     it.bajado = !!bajados[it.clave];
     out.push(it);
   }
   // Facturas: una por foto, venga de la bandeja, de pendientes o de pagadas (gana la que más sabe).
-  function factura(foto, emp, prov, num, fecha, bajado, compartido){
+  function factura(foto, emp, prov, num, fecha, bajado, compartido, pagada){
     foto = ppFotoId(foto); if(!foto) return;
     var it = fotos[foto];
     if(!it){ it = fotos[foto] = { clave:"foto-"+foto, carpeta:"FACTURAS", fuente:{ tipo:"blob", id:foto }, ext:"" }; out.push(it); }
+    // De la ficha de una factura ya pagada se quita solo la foto: la ficha sigue bloqueando el pago doble.
+    if(pagada){ it.borrar = it.borrar || { fotos:[] }; if(it.borrar.fotos) it.borrar.fotos.push(pagada); }
     if(emp) it.empresa = emp;
     if(prov) it.prov = prov; if(num) it.num = num; if(fecha) it.fecha = fecha;
     if(compartido && (!it.compartido || compartido<it.compartido)) it.compartido = compartido;
     it.bajado = it.bajado || !!bajados[it.clave] || !!bajado;
   }
   (c.bandeja||[]).forEach(function(d){ var x = d.data||{}, L = x.lectura||{};
-    if(ppEsCompra(x)){ compra(x, L); return; }
+    if(ppEsCompra(x)){ compra(x, L, d.id); return; }
     factura(x.foto, arcEmpresa(L.cliente, empresas, false), L.proveedor, L.numero, epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10), false, arcCompartido(x.recibido)); });
   (c.pagos||[]).forEach(function(d){ var x = d.data||{};
     factura(x.foto, cbEmpresa(x.empresa), x.enLaFoto || x.nombre, x.factura, arcFechaDeTs(x.ts), false, arcCompartido(x.recibido, x.creado || x.ts)); });
   (c.pagadas||[]).forEach(function(d){ var x = d.data||{};
-    factura(x.foto, cbEmpresa(x.empresa), x.proveedor || x.nombre, x.factura, epFechaValida(x.fecha) ? x.fecha : "", false, arcCompartido(x.recibido)); });
+    factura(x.foto, cbEmpresa(x.empresa), x.proveedor || x.nombre, x.factura, epFechaValida(x.fecha) ? x.fecha : "", false, arcCompartido(x.recibido), { id:d.id, data:x }); });
   Object.keys(fotos).forEach(function(k){ var it = fotos[k];
     if(it.carpeta==="FACTURAS DE COMPRA") return;
     var emp = epNombreSeguro(it.empresa, "SIN EMPRESA");
@@ -11897,23 +11931,23 @@ function arcInventario(c, empresas){
   var regs = (c.regpagos||[]).map(function(d){ return rgValido(d.id, d.data); }).filter(Boolean);
   rgRutasZip(regs).forEach(function(r, i){ var e = regs[i];
     add({ clave:"regpagos-"+e.id, carpeta:RG_CARPETA, empresa:e.empresa, base:r.replace(/\.[^.]+$/, ""), ext:e.tipo, bajado:!!e.bajado, compartido:arcCompartido("", e.ts),
-          fuente:{ tipo:"trozos", col:"rgpartes", campo:"registro", e:e } }); });
+          fuente:{ tipo:"trozos", col:"rgpartes", campo:"registro", e:e }, borrar:{ docs:["regpagos/"+e.id], trozos:{ col:"rgpartes", id:e.id, n:e.partes } } }); });
   var eps = (c.estprov||[]).map(function(d){ return epValido(d.id, d.data); }).filter(Boolean);
   epRutasZip(eps, empresas).forEach(function(r, i){ var e = eps[i];
     add({ clave:"estprov-"+e.id, carpeta:"ESTADOS DE CUENTA", empresa:epEmpresaDe(e, empresas), base:r.replace(/\.[^.]+$/, ""), ext:e.tipo, bajado:!!e.bajado, compartido:arcCompartido(e.recibido, e.ts),
-          fuente:{ tipo:"trozos", col:"epartes", campo:"estado", e:e } }); });
+          fuente:{ tipo:"trozos", col:"epartes", campo:"estado", e:e }, borrar:{ docs:["estprov/"+e.id], trozos:{ col:"epartes", id:e.id, n:e.partes } } }); });
   (c.envios||[]).map(function(d){ return cbEnvioValido(d.id, d.data); }).filter(Boolean).forEach(function(e){
     var m = /\.([a-z0-9]{2,4})$/i.exec(e.nombre), ext = m ? m[1].toLowerCase() : "xlsx";
     if(e.casilla==="prestPdf"){
       var comp = arcCompartido(e.recibido, e.ts);
       add({ clave:"envios-"+e.id, carpeta:"PRESTAMOS", empresa:e.empresa,
             base:"PRESTAMOS/"+epNombreSeguro(e.empresa, "SIN EMPRESA")+"/"+(comp ? comp.slice(0,10)+" " : "")+epNombreSeguro(e.nombre.replace(/\.[^.]+$/, ""), "prestamo"),
-            ext:ext, compartido:comp, fuente:{ tipo:"trozos", col:"partes", campo:"envio", e:e } });
+            ext:ext, compartido:comp, fuente:{ tipo:"trozos", col:"partes", campo:"envio", e:e }, borrar:{ docs:["envios/"+e.id], trozos:{ col:"partes", id:e.id, n:e.partes } } });
       return;
     }
     add({ clave:"envios-"+e.id, carpeta:"ESTADOS BANCARIOS", empresa:e.empresa,
           base:"ESTADOS BANCARIOS/"+epNombreSeguro(e.empresa, "SIN EMPRESA")+"/"+e.mes+"/"+epNombreSeguro(cbNombreCasilla(e.casilla))+" - "+epNombreSeguro(e.nombre.replace(/\.[^.]+$/, ""), "archivo"),
-          ext:ext, compartido:arcCompartido(e.recibido, e.ts), fuente:{ tipo:"trozos", col:"partes", campo:"envio", e:e } }); });
+          ext:ext, compartido:arcCompartido(e.recibido, e.ts), fuente:{ tipo:"trozos", col:"partes", campo:"envio", e:e }, borrar:{ docs:["envios/"+e.id], trozos:{ col:"partes", id:e.id, n:e.partes } } }); });
   return out;
 }
 // Las rutas finales, sin repetir: dos iguales llevan « (2)», « (3)».
@@ -11943,6 +11977,8 @@ function arcCargar(){
     })).then(function(){
       var empresas = c.plantilla.map(function(d){ return cbEmpresa(d.data.empresa); }).filter(Boolean);
       ARC.items = arcInventario(c, empresas);
+      // Lo que ya se había bajado antes y está terminado también sale (una vez, al abrir esta vista).
+      return arcLimpiar(ARC.items).then(arcTrasLimpiar);
     });
   }).catch(function(e){ ARC.error = "No se pudo leer la base: "+(e && (e.message||e.code) || "error")+"."; })
     .then(function(){ ARC.cargando = false; arcRedibujar(); });
@@ -11955,6 +11991,37 @@ function arcTraer(it){
     var mime = r.headers.get("content-type");
     return r.arrayBuffer().then(function(b){ return { datos:new Uint8Array(b), ext:arcExt(mime) }; });
   });
+}
+/* Lo ya bajado a la PC y terminado sale de la base (Diba, 14-dic-2026: «una vez yo descargue los documentos,
+   bórralos de la base»). Terminado = facturas de compra/registro, estados de proveedores, estados bancarios,
+   préstamos, registro de pagos, la planilla ya pagada (queda su ficha) y la foto de una factura pagada (queda la
+   ficha sin foto). Las facturas por revisar y los pagos pendientes NO: todavía no se pagaron.
+   Primero el documento principal y después sus trozos, al revés de como se escriben, para que nadie vea uno a
+   medias. Lo que falla se queda y se reintenta la próxima vez que se abre «Bajar a la PC». */
+function arcPasosBorrar(it){
+  var b = it && it.borrar, pasos = [];
+  if(!b) return pasos;
+  (b.docs||[]).forEach(function(r){ pasos.push({ ruta:r, datos:null }); });
+  if(b.trozos) for(var k=0; k<b.trozos.n; k++) pasos.push({ ruta:b.trozos.col+"/"+b.trozos.id+"-"+k, datos:null, trozo:true });
+  if(b.planilla) pasos.push({ ruta:b.planilla.ruta, datos:b.planilla.ficha });
+  (b.fotos||[]).forEach(function(f){ var d = Object.assign({}, f.data); delete d.foto; pasos.push({ ruta:"pagadas/"+f.id, datos:d }); });
+  return pasos;
+}
+function arcLimpiar(items){
+  var lista = (items||[]).filter(function(it){ return it.bajado && arcPasosBorrar(it).length; });
+  if(!lista.length || !ARC.db) return Promise.resolve(0);
+  var hechos = 0, i = 0;
+  function sig(){
+    if(i>=lista.length) return Promise.resolve();
+    var it = lista[i++], pasos = arcPasosBorrar(it), j = 0, ok = true;
+    function paso(){
+      if(j>=pasos.length) return Promise.resolve();
+      var p = pasos[j++], ref = ARC.db.doc(p.ruta);
+      return (p.datos===null ? ref.delete() : ref.set(p.datos)).then(null, function(){ if(!p.trozo) ok = false; }).then(paso);
+    }
+    return paso().then(function(){ if(ok){ hechos++; it.limpio = true; } }).then(sig);
+  }
+  return sig().then(function(){ return hechos; });
 }
 function arcBajar(soloNuevos){
   var lista = (ARC.items||[]).filter(function(it){ return !soloNuevos || !it.bajado; });
@@ -11977,11 +12044,18 @@ function arcBajar(soloNuevos){
       traidos.forEach(function(t){ t.it.bajado = true; });
       ARC.ok = "Se bajaron "+traidos.length+" archivo"+(traidos.length===1?"":"s")+". Descomprimí el ZIP en tu carpeta de la PC.";
       // Se anota de a uno, después de que el ZIP se entregó.
-      (function anotar(){ if(j>=traidos.length) return; var t = traidos[j++];
+      (function anotar(){ if(j>=traidos.length){ arcLimpiar(traidos.map(function(t){ return t.it; })).then(arcTrasLimpiar); return; } var t = traidos[j++];
         ARC.db.doc("bajados/"+t.it.clave).set({ ts:ahora }).then(anotar, anotar); })();
     }
     if(fallas.length) avisar("Quedaron fuera del ZIP:\n\n· "+fallas.join("\n· "));
   }).then(function(){ ARC.bajando = false; arcRedibujar(); });
+}
+function arcTrasLimpiar(n){
+  if(!n) return;
+  // Una factura pagada sigue en la lista (sin foto en la base, ya bajada); lo demás desaparece.
+  ARC.items = (ARC.items||[]).filter(function(it){ return !it.limpio || it.carpeta==="FACTURAS"; });
+  ARC.limpios = (ARC.limpios||0) + n;
+  arcRedibujar();
 }
 function arcRedibujar(){ if(STATE.view==="archivo") renderArchivo(); }
 /* El aviso junto a «Bajar a la PC» (pedido de Diba, 3-dic-2026): cuántos archivos hay que todavía no se bajaron.
@@ -12037,6 +12111,7 @@ function renderArchivo(){
   else {
     var items = ARC.items||[], nuevos = items.filter(function(it){ return !it.bajado; }).length;
     h += (ARC.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(ARC.ok)+'</div>' : '') +
+      (ARC.limpios ? '<div class="cg-note">🗑 '+ARC.limpios+' documento'+(ARC.limpios===1?'':'s')+' ya bajado'+(ARC.limpios===1?'':'s')+' y terminado'+(ARC.limpios===1?'':'s')+' se quitaron de la base. Las facturas por revisar y los pagos pendientes se quedan hasta pagarse.</div>' : '') +
       '<table class="cg-table" style="width:100%;margin:10px 0"><tbody>' +
       ARC_CARPETAS.map(function(cp){
         var de = items.filter(function(it){ return it.carpeta===cp; }), n = de.filter(function(it){ return !it.bajado; }).length;

@@ -6666,6 +6666,43 @@ test("Premium y Malabar: solo registro, nunca pago, ni con «Es para pagar»", (
   eq(ppSoloRegistroDe(doc("SUPERMERCADO", "PREMIER")), "", "PREMIER no es Premium");
   eq(cmpEmpresaDe(doc("Malabar café", "Hidroponic"), { cliente:"Malabar café" }, ["BLVD"]), "MALABAR");
 });
+test("lo bajado y terminado sale de la base; lo pendiente de pago se queda", () => {
+  // Diba (14-dic-2026): «una vez yo descargue los documentos, bórralos de la base, y lo mismo al generar las plantillas».
+  const F = n => String(n).repeat(32).slice(0, 32);
+  const lec = c => ({ cliente:c, proveedor:"PROV", numero:"1", fecha:"2026-12-10", total:5, lineas:[] });
+  const c = { plantilla:[], bajados:[], pagos:[{ id:"p1", data:{ foto:F("d"), empresa:"BLVD", factura:"9" } }], regpagos:[], estprov:[], envios:[],
+    planillas:[{ id:"pl1", data:{ archivo:F("e"), terminada:1, lectura:{ empresa:"BOUTI , S.A.", fecha:"2026-11-30", totales:{ ingreso:1, deduccion:0, retencion:0, neto:1 } } } }],
+    pagadas:[{ id:"f-1-2", data:{ foto:F("f"), cuenta:"1", factura:"2", empresa:"BLVD" } }],
+    bandeja:[ { id:"wa-1-1", data:{ de:"50763001147", foto:F("a"), lectura:lec("PREMIUM TROPICAL EXPORTS") } },
+              { id:"wa-1-2", data:{ de:"50763001147", foto:F("a"), lectura:lec("PREMIUM TROPICAL EXPORTS") } },
+              { id:"wa-1-3", data:{ de:"50760449399", foto:F("b"), lectura:lec("BLVD") } } ] };
+  const it = arcInventario(c, ["BLVD"]);
+  const de = f => it.filter(x => x.fuente.id === F(f))[0];
+  eq(arcPasosBorrar(de("a")).map(p => p.ruta).join(), "bandeja/wa-1-1,bandeja/wa-1-2", "la compra repetida sale con sus dos documentos");
+  eq(arcPasosBorrar(de("b")).length, 0, "la factura por revisar se queda");
+  eq(arcPasosBorrar(de("d")).length, 0, "el pago pendiente se queda");
+  const fp = arcPasosBorrar(de("f"));
+  eq(fp.length, 1); eq(fp[0].ruta, "pagadas/f-1-2"); eq(fp[0].datos.foto, undefined, "a la ficha pagada solo se le quita la foto"); eq(fp[0].datos.factura, "2");
+  const pl = arcPasosBorrar(de("e"));
+  eq(pl[0].ruta, "planillas/pl1"); eq(pl[0].datos.cerrada, true); eq(pl[0].datos.archivo, "");
+  // La ficha conserva la huella: la misma planilla mandada otra vez sigue bloqueada.
+  const orig = { id:"x", recibido:"b", lectura:c.planillas[0].data.lectura }, ficha = { id:"y", recibido:"a", lectura:pl[0].datos.lectura };
+  eq(rpHuella(orig), rpHuella(ficha)); eq(rpRepetidaDe(orig, [orig, ficha]) === ficha, true);
+  // Sin `terminada` la planilla no se toca aunque se haya bajado su PDF.
+  c.planillas[0].data.terminada = 0;
+  eq(arcPasosBorrar(arcInventario(c, ["BLVD"]).filter(x => x.fuente.id === F("e"))[0]).length, 0);
+  eq(rpPlanillaTerminada({ errores:[], pendientes:[], externas:[], internas:[], salarios:[] }), true);
+  eq(rpPlanillaTerminada({ errores:[], pendientes:[{}], externas:[], internas:[], salarios:[] }), false, "con pendientes no está terminada");
+});
+testAsync("arcLimpiar borra primero el documento y después sus trozos, y solo lo ya bajado", () => {
+  const hechos = [];
+  ARC.db = { doc: r => ({ delete: () => { hechos.push("-" + r); return Promise.resolve(); }, set: () => { hechos.push("=" + r); return Promise.resolve(); } }) };
+  const it1 = { bajado:true, borrar:{ docs:["envios/e1"], trozos:{ col:"partes", id:"e1", n:2 } } }, it2 = { bajado:false, borrar:{ docs:["envios/e2"] } };
+  return arcLimpiar([it1, it2]).then(n => {
+    ARC.db = null;
+    eq(n, 1); eq(hechos.join(), "-envios/e1,-partes/e1-0,-partes/e1-1"); eq(it1.limpio, true); eq(!!it2.limpio, false);
+  });
+});
 test("FARMACIA SOLDEMY (con Y) también es SOLDEMI", () => {
   const emps = ["FARMACIA", "SOLDEMI", "SHOPPING"];
   eq(ppEmpresaDeTexto("9225 | FARMACIA SOLDEMY", emps).empresa, "SOLDEMI");
