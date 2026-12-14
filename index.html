@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.12a";
+var APP_VERSION = "2026.12.14a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -8312,6 +8312,13 @@ function ppPareceplantilla(texto){
 // Redibuja el módulo sin mover la pantalla: al guardar una línea de la tabla no se vuelve arriba.
 /* «Facturas de compra»: las de inventario, por empresa. Usa la misma base que el módulo 4 (bandeja + plantilla
    para reconocer la empresa). La misma factura mandada dos veces (mismo proveedor, número y total) se marca. */
+/* La empresa de una factura de compra. `empresa` en el documento manda (se escribe cuando el destinatario no
+   está en la plantilla madre: Premium Tropical Exports, 14-dic-2026, Diba: «son para registrar solamente»);
+   si no, la que nombra el destinatario, como en el resto de las facturas. */
+function cmpEmpresaDe(x, L, empresas){
+  var e = x && typeof x.empresa==="string" ? ppMayus(ppLimpio(x.empresa)).slice(0, 60) : "";
+  return e || ppEmpresaDeTexto((L||{}).cliente, empresas||[]).empresa || "";
+}
 function cmpAgrupar(compras, empresas){
   var g = {}, vistas = {};
   compras.slice().reverse().forEach(function(c){
@@ -8319,7 +8326,7 @@ function cmpAgrupar(compras, empresas){
     c.repetida = !!(L.numero && vistas[k]); vistas[k] = true;
   });
   compras.forEach(function(c){
-    var emp = ppEmpresaDeTexto((c.lectura||{}).cliente, empresas||[]).empresa || "";
+    var emp = cmpEmpresaDe(c.crudo, c.lectura, empresas);
     (g[emp] = g[emp] || { empresa:emp, compras:[] }).compras.push(c);
   });
   return Object.keys(g).sort(function(a, b){ return a===b ? 0 : !a ? 1 : !b ? -1 : a<b ? -1 : 1; }).map(function(k){ return g[k]; });
@@ -11838,7 +11845,7 @@ function arcInventario(c, empresas){
   // Facturas de compra (inventario): aparte, en su carpeta.
   function compra(x, L){
     var foto = ppFotoId(x.foto); if(!foto || fotos[foto]) return;
-    var emp = arcEmpresa(L.cliente, empresas, false), fecha = epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10);
+    var emp = cmpEmpresaDe(x, {}, []) || arcEmpresa(L.cliente, empresas, false), fecha = epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10);
     var it = fotos[foto] = { clave:"foto-"+foto, carpeta:"FACTURAS DE COMPRA", empresa:emp, fuente:{ tipo:"blob", id:foto }, ext:"", compartido:arcCompartido(x.recibido),
       base:"FACTURAS DE COMPRA/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+[fecha || "sin fecha", epNombreSeguro(String(L.proveedor||"").toUpperCase(), "PROVEEDOR"), L.numero ? epNombreSeguro(L.numero) : ""].filter(Boolean).join(" ") };
     it.bajado = !!bajados[it.clave];

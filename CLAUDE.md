@@ -150,6 +150,7 @@ Pedido de Diba (11-dic-2026): las facturas que manda el **6229-2026** (Soldemi) 
 - Vista `compras` (bloque 4 Facturas del menú, `renderCompras`): por empresa (`cmpAgrupar`, con la regla de `ppEmpresaDeTexto`), con proveedor, número, fecha, total (comprobado con `ppTotalDeLectura`, o «sin comprobar»), cuándo llegó y la foto. La misma factura mandada dos veces se marca «repetida».
 - **«Es para pagar»** escribe `destino:"pagar"` en el documento y la factura pasa a «Facturas por revisar»; `destino` manda sobre el número (`ppEsCompra`). «✕» la quita para todos.
 - **A la PC** en `FACTURAS DE COMPRA/<EMPRESA>/<fecha> <PROVEEDOR> <número>.jpg`, aparte de `FACTURAS/`.
+- **Empresas sin plantilla** (Premium Tropical Exports, 14-dic-2026, Diba: «son para registrar solamente»): el documento lleva `destino:"compra"` y `empresa:"PREMIUM"`, y `cmpEmpresaDe` hace que ese campo mande sobre el destinatario en la vista y en la carpeta de la PC. Se marcaron así 115 documentos del 6300-1147 que nombran a Premium (recibos de zapallo, liquidaciones, gastos de finca y 14 facturas de venta de rechazo).
 - **Se pagan después desde la app, al crédito**, pero ese flujo (pagar proveedores al crédito) **todavía no está construido**: la lectura completa se conserva en la base para usarla entonces.
 
 ### Módulo 6 — Estados de cuenta de proveedores

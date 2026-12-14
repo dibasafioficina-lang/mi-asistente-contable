@@ -6640,6 +6640,19 @@ test("facturas de compra: lo del número de inventario no va a pagos y baja en s
   const g = cmpAgrupar([mk("b", "FERVAL", "0000023861", 171.27), mk("a", "FERVAL", "23861", 171.27)], ["SOLDEMI", "FARMACIA"]);
   eq(g[0].empresa, "SOLDEMI"); eq(g[0].compras.map(x => x.id + (x.repetida ? "*" : "")).join(), "b*,a", "la que llegó después es la repetida");
 });
+test("facturas de compra: la empresa escrita en el documento manda (Premium, sin plantilla)", () => {
+  // Diba (14-dic-2026): lo de Premium Tropical Exports es para registrar solamente y no está en la plantilla madre.
+  const F32 = n => String(n).repeat(32).slice(0, 32);
+  const L = { cliente:"PREMUIN tropical Exports", proveedor:"Fonda La Vida es Bella", numero:"1416", fecha:"2026-12-10", total:38.5, lineas:[] };
+  const doc = { de:"50763001147", destino:"compra", empresa:"premium", foto:F32("c"), recibido:"2026-12-14 08:53", lectura:L };
+  eq(ppEsCompra(doc), true);
+  eq(cmpAgrupar([ppCompraDeDoc("x", doc)], ["SOLDEMI", "BLVD"])[0].empresa, "PREMIUM");
+  const c = { plantilla:[], bajados:[], planillas:[], pagos:[], pagadas:[], regpagos:[], estprov:[], envios:[], bandeja:[{ id:"wa-50763001147-1085", data:doc }] };
+  eq(arcRutas(arcInventario(c, ["SOLDEMI"]).map(x => Object.assign({}, x, { ext:"jpg" }))).join(),
+     "FACTURAS DE COMPRA/PREMIUM/2026-12-10 FONDA LA VIDA ES BELLA 1416.jpg");
+  // Sin el campo sigue mandando el destinatario.
+  eq(cmpEmpresaDe({}, { cliente:"FARMACIA SOLDEMI" }, ["SOLDEMI", "FARMACIA"]), "SOLDEMI");
+});
 test("FARMACIA SOLDEMY (con Y) también es SOLDEMI", () => {
   const emps = ["FARMACIA", "SOLDEMI", "SHOPPING"];
   eq(ppEmpresaDeTexto("9225 | FARMACIA SOLDEMY", emps).empresa, "SOLDEMI");
