@@ -6653,6 +6653,19 @@ test("facturas de compra: la empresa escrita en el documento manda (Premium, sin
   // Sin el campo sigue mandando el destinatario.
   eq(cmpEmpresaDe({}, { cliente:"FARMACIA SOLDEMI" }, ["SOLDEMI", "FARMACIA"]), "SOLDEMI");
 });
+test("Premium y Malabar: solo registro, nunca pago, ni con «Es para pagar»", () => {
+  // Diba (14-dic-2026): «que las facturas de premium y malabar nunca pasen para pago, solo para registro».
+  const doc = (cliente, proveedor, extra) => Object.assign({ de:"50763001147", lectura:{ cliente, proveedor } }, extra || {});
+  eq(ppSoloRegistroDe(doc("EMMANUEL SPADAFORA PERALTA - MALABARS CAFE", "SYY")), "MALABAR");
+  eq(ppSoloRegistroDe(doc("Malabar café", "Hidroponic")), "MALABAR");
+  eq(ppSoloRegistroDe(doc("PREMUIN tropical Exports", "Fonda")), "PREMIUM", "así llegó escrito a mano");
+  eq(ppSoloRegistroDe(doc("Premiomo tropical Exports", null)), "PREMIUM");
+  eq(ppSoloRegistroDe(doc("Consumidor final", "PREMIUM TROPICAL EXPORTS")), "PREMIUM", "lo que emite Premium también");
+  eq(ppEsCompra(doc("Malabar cafe", "X", { destino:"pagar" })), true, "«Es para pagar» no la devuelve a pagos");
+  eq(ppEsCompra(doc("BLVD QUINTA AVENIDA", "X")), false, "las demás siguen yendo a pagos");
+  eq(ppSoloRegistroDe(doc("SUPERMERCADO", "PREMIER")), "", "PREMIER no es Premium");
+  eq(cmpEmpresaDe(doc("Malabar café", "Hidroponic"), { cliente:"Malabar café" }, ["BLVD"]), "MALABAR");
+});
 test("FARMACIA SOLDEMY (con Y) también es SOLDEMI", () => {
   const emps = ["FARMACIA", "SOLDEMI", "SHOPPING"];
   eq(ppEmpresaDeTexto("9225 | FARMACIA SOLDEMY", emps).empresa, "SOLDEMI");

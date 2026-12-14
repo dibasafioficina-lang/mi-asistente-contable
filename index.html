@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.14a";
+var APP_VERSION = "2026.12.14b";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -8211,8 +8211,25 @@ function ppAlLlegarPagadas(snap){
    FACTURAS DE COMPRA/<EMPRESA>/. La lectura se conserva para cuando se arme el pago a crédito.
    `destino` en el documento manda sobre el número: "pagar" la devuelve a «Facturas por revisar». */
 var PP_TELEFONOS_COMPRA = ["50762292026"];
+/* Empresas cuyas facturas son SOLO para registrar, nunca para pagar desde la app (Diba, 14-dic-2026: «que las
+   facturas de premium y malabar nunca pasen para pago, solo para registro»). Se reconocen por el destinatario o por
+   quien emite (las liquidaciones y las ventas de rechazo las emite Premium), o por `empresa` en el documento. Los
+   recibos a mano llegaron como «PREMUIN» y «Premiomo tropical Exports»: por eso PREM… seguido de TROPICAL. */
+var PP_SOLO_REGISTRO = [
+  { empresa:"PREMIUM", re:/\bPREMIUM\b|\bPREM[A-Z]*\s+TROPICAL\b/ },
+  { empresa:"MALABAR", re:/\bMALABARS?\b/ }
+];
+function ppSoloRegistroDe(x){
+  if(!x || typeof x!=="object") return "";
+  var L = x.lectura && typeof x.lectura==="object" ? x.lectura : {};
+  var t = [x.empresa, L.cliente, L.proveedor].map(function(v){ return typeof v==="string" ? v : ""; }).join(" | ")
+            .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  for(var i=0; i<PP_SOLO_REGISTRO.length; i++) if(PP_SOLO_REGISTRO[i].re.test(t)) return PP_SOLO_REGISTRO[i].empresa;
+  return "";
+}
 function ppEsCompra(x){
   if(!x || typeof x!=="object") return false;
+  if(ppSoloRegistroDe(x)) return true;                 // manda sobre «Es para pagar»: estas nunca van a pago
   if(x.destino==="pagar") return false;
   if(x.destino==="compra") return true;
   return PP_TELEFONOS_COMPRA.indexOf(String(x.de||"").replace(/\D/g, ""))!==-1;
@@ -8317,7 +8334,7 @@ function ppPareceplantilla(texto){
    si no, la que nombra el destinatario, como en el resto de las facturas. */
 function cmpEmpresaDe(x, L, empresas){
   var e = x && typeof x.empresa==="string" ? ppMayus(ppLimpio(x.empresa)).slice(0, 60) : "";
-  return e || ppEmpresaDeTexto((L||{}).cliente, empresas||[]).empresa || "";
+  return e || ppSoloRegistroDe({ lectura:L }) || ppEmpresaDeTexto((L||{}).cliente, empresas||[]).empresa || "";
 }
 function cmpAgrupar(compras, empresas){
   var g = {}, vistas = {};
@@ -8361,7 +8378,8 @@ function renderCompras(){
             '<td style="text-align:right;white-space:nowrap">'+(t.monto ? fmt(parseFloat(t.monto)) : (L.total!==null && L.total!==undefined ? fmt(L.total)+'<div class="cg-note">sin comprobar</div>' : '—'))+'</td>' +
             '<td style="white-space:nowrap">'+esc(arcCompartidoTexto(arcCompartido(c.recibido)))+'</td>' +
             '<td style="white-space:nowrap;text-align:right">'+(c.foto?'<a class="btn-export" href="/_blob/'+c.foto+'" target="_blank" rel="noopener">Foto</a> ':'') +
-              '<button class="btn-plegar cmp-pagar" data-id="'+rbAtr(c.id)+'" title="Pasarla a «Facturas por revisar» de la Plantilla de pagos STG">Es para pagar</button> ' +
+              (ppSoloRegistroDe(c.crudo) ? '<span class="cg-note" title="Las de esta empresa son solo para registrar">solo registro</span> '
+                : '<button class="btn-plegar cmp-pagar" data-id="'+rbAtr(c.id)+'" title="Pasarla a «Facturas por revisar» de la Plantilla de pagos STG">Es para pagar</button> ') +
               '<button class="btn-plegar cmp-quitar" data-id="'+rbAtr(c.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
         }).join("") + '</tbody></table></div></div>';
     }).join("") + '</div>';
@@ -11845,7 +11863,7 @@ function arcInventario(c, empresas){
   // Facturas de compra (inventario): aparte, en su carpeta.
   function compra(x, L){
     var foto = ppFotoId(x.foto); if(!foto || fotos[foto]) return;
-    var emp = cmpEmpresaDe(x, {}, []) || arcEmpresa(L.cliente, empresas, false), fecha = epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10);
+    var emp = cmpEmpresaDe(x, L, []) || arcEmpresa(L.cliente, empresas, false), fecha = epFechaValida(L.fecha) ? L.fecha : String(x.recibido||"").slice(0,10);
     var it = fotos[foto] = { clave:"foto-"+foto, carpeta:"FACTURAS DE COMPRA", empresa:emp, fuente:{ tipo:"blob", id:foto }, ext:"", compartido:arcCompartido(x.recibido),
       base:"FACTURAS DE COMPRA/"+epNombreSeguro(emp, "SIN EMPRESA")+"/"+[fecha || "sin fecha", epNombreSeguro(String(L.proveedor||"").toUpperCase(), "PROVEEDOR"), L.numero ? epNombreSeguro(L.numero) : ""].filter(Boolean).join(" ") };
     it.bajado = !!bajados[it.clave];

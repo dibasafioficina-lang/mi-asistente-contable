@@ -151,6 +151,7 @@ Pedido de Diba (11-dic-2026): las facturas que manda el **6229-2026** (Soldemi) 
 - **«Es para pagar»** escribe `destino:"pagar"` en el documento y la factura pasa a «Facturas por revisar»; `destino` manda sobre el número (`ppEsCompra`). «✕» la quita para todos.
 - **A la PC** en `FACTURAS DE COMPRA/<EMPRESA>/<fecha> <PROVEEDOR> <número>.jpg`, aparte de `FACTURAS/`.
 - **Empresas sin plantilla** (Premium Tropical Exports, 14-dic-2026, Diba: «son para registrar solamente»): el documento lleva `destino:"compra"` y `empresa:"PREMIUM"`, y `cmpEmpresaDe` hace que ese campo mande sobre el destinatario en la vista y en la carpeta de la PC. Se marcaron así 115 documentos del 6300-1147 que nombran a Premium (recibos de zapallo, liquidaciones, gastos de finca y 14 facturas de venta de rechazo).
+- **Premium y Malabar son solo registro, nunca pago** (Diba, 14-dic-2026): `PP_SOLO_REGISTRO` / `ppSoloRegistroDe` las reconoce por el destinatario, por quien emite o por `empresa` (Premium llega escrito «PREMUIN» o «Premiomo tropical»: por eso `PREM… TROPICAL`), y `ppEsCompra` las manda a compras **aunque tengan `destino:"pagar"`**. En la vista no llevan «Es para pagar» sino «solo registro». Las de Emmanuel Spadafora sin la palabra Malabar siguen yendo a pagos.
 - **Se pagan después desde la app, al crédito**, pero ese flujo (pagar proveedores al crédito) **todavía no está construido**: la lectura completa se conserva en la base para usarla entonces.
 
 ### Módulo 6 — Estados de cuenta de proveedores
