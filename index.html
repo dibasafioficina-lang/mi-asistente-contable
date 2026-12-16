@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.14c";
+var APP_VERSION = "2026.12.16a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -8215,23 +8215,43 @@ var PP_TELEFONOS_COMPRA = ["50762292026"];
    facturas de premium y malabar nunca pasen para pago, solo para registro»). Se reconocen por el destinatario o por
    quien emite (las liquidaciones y las ventas de rechazo las emite Premium), o por `empresa` en el documento. Los
    recibos a mano llegaron como «PREMUIN» y «Premiomo tropical Exports»: por eso PREM… seguido de TROPICAL. */
+/* SOLDEMI (Diba, 16-dic-2026: «las facturas de Soldemi todas son para registrar la compra porque todo es al
+   crédito»), venga del número que venga. Solo por el DESTINATARIO: una factura que emite Soldemi es una venta suya.
+   Llega escrita «SOLDEMI», «SOLDEMY», «SOLDENI» y «SOL DE MI». */
 var PP_SOLO_REGISTRO = [
   { empresa:"PREMIUM", re:/\bPREMIUM\b|\bPREM[A-Z]*\s+TROPICAL\b/ },
-  { empresa:"MALABAR", re:/\bMALABARS?\b/ }
+  { empresa:"MALABAR", re:/\bMALABARS?\b/ },
+  { empresa:"SOLDEMI", re:/\bSOLDE[MN][IY]\b|\bSOL\s+DE\s+M[IY]\b/, soloCliente:true }
 ];
 function ppSoloRegistroDe(x){
   if(!x || typeof x!=="object") return "";
   var L = x.lectura && typeof x.lectura==="object" ? x.lectura : {};
-  var t = [x.empresa, L.cliente, L.proveedor].map(function(v){ return typeof v==="string" ? v : ""; }).join(" | ")
-            .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
-  for(var i=0; i<PP_SOLO_REGISTRO.length; i++) if(PP_SOLO_REGISTRO[i].re.test(t)) return PP_SOLO_REGISTRO[i].empresa;
+  function norm(vs){ return vs.map(function(v){ return typeof v==="string" ? v : ""; }).join(" | ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase(); }
+  var todo = norm([x.empresa, L.cliente, L.proveedor]), cliente = norm([x.empresa, L.cliente]);
+  for(var i=0; i<PP_SOLO_REGISTRO.length; i++) if(PP_SOLO_REGISTRO[i].re.test(PP_SOLO_REGISTRO[i].soloCliente ? cliente : todo)) return PP_SOLO_REGISTRO[i].empresa;
   return "";
+}
+/* ¿Registro al crédito o pago? (Diba, 16-dic-2026: «cuando son proveedores son para registro al crédito y no
+   para pago; cuando son gastos sí son para pago; el usuario va a mandar al chat el detalle para registro»).
+   En este orden: la empresa que es solo registro; lo que eligió una persona en la página (`destino`); lo que
+   escribió quien la mandó (`nota`: «registro», «al crédito» / «pagar», «para pago»); la clase que leyó la tarea
+   (`lectura.clase`: «inventario» = proveedor de mercancía → registro, «gasto» → pago); el número de inventario.
+   Sin nada de eso, a pago: una factura que no se paga es peor que una que se revisa de más. */
+function ppDestinoDeNota(nota){
+  var t = String(nota||"").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  var reg = /\bREGISTR(O|AR)\b|\bAL CREDITO\b|\bA CREDITO\b/.test(t), pag = /\bPAGAR(LA|LO|LAS|LOS)?\b|\bPARA (EL )?PAGO\b/.test(t);
+  return reg && !pag ? "compra" : pag && !reg ? "pagar" : "";
 }
 function ppEsCompra(x){
   if(!x || typeof x!=="object") return false;
   if(ppSoloRegistroDe(x)) return true;                 // manda sobre «Es para pagar»: estas nunca van a pago
   if(x.destino==="pagar") return false;
   if(x.destino==="compra") return true;
+  var n = ppDestinoDeNota(x.nota);
+  if(n) return n==="compra";
+  var clase = x.lectura && typeof x.lectura.clase==="string" ? x.lectura.clase.toLowerCase() : "";
+  if(clase==="inventario") return true;
+  if(clase==="gasto") return false;
   return PP_TELEFONOS_COMPRA.indexOf(String(x.de||"").replace(/\D/g, ""))!==-1;
 }
 function ppCompraDeDoc(id, x){

@@ -6630,10 +6630,12 @@ test("facturas de compra: lo del número de inventario no va a pagos y baja en s
   const lec = (prov, num, tot) => ({ cliente:"FARMACIA SOLDEMI", proveedor:prov, numero:num, fecha:"2026-12-10", total:tot, lineas:[] });
   const c = { plantilla:[], bajados:[], planillas:[], pagos:[], pagadas:[], regpagos:[], estprov:[], envios:[],
     bandeja:[ { id:"wa-50762292026-934", data:{ de:"50762292026", foto:F32("a"), recibido:"2026-12-11 15:25", lectura:lec("Compañía Astor, S.A.", "7000250496", 1083.02) } },
-              { id:"wa-50760449399-925", data:{ de:"50760449399", foto:F32("b"), recibido:"2026-12-11 10:00", lectura:lec("Uno", "1", 5) } } ] };
-  const it = arcInventario(c, ["SOLDEMI", "FARMACIA"]);
+              // Desde el 16-dic-2026 TODA factura a Soldemi es compra (al crédito), venga del número que venga:
+              // la que va a pagos se prueba con otra empresa.
+              { id:"wa-50760449399-925", data:{ de:"50760449399", foto:F32("b"), recibido:"2026-12-11 10:00", lectura:Object.assign(lec("Uno", "1", 5), { cliente:"BLVD" }) } } ] };
+  const it = arcInventario(c, ["SOLDEMI", "FARMACIA", "BLVD"]);
   eq(arcRutas(it.map(x => Object.assign({}, x, { ext:"jpg" }))).join(" | "),
-     "FACTURAS DE COMPRA/SOLDEMI/2026-12-10 COMPAÑÍA ASTOR, S.A 7000250496.jpg | FACTURAS/SOLDEMI/2026-12-10 UNO 1.jpg");
+     "FACTURAS DE COMPRA/SOLDEMI/2026-12-10 COMPAÑÍA ASTOR, S.A 7000250496.jpg | FACTURAS/BLVD/2026-12-10 UNO 1.jpg");
   eq(it[0].compartido, "2026-12-11 15:25");
   // La misma factura mandada dos veces se marca.
   const mk = (id, prov, num, tot) => ppCompraDeDoc(id, { de:"50762292026", recibido:id, lectura:lec(prov, num, tot) });
@@ -6702,6 +6704,25 @@ testAsync("arcLimpiar borra primero el documento y después sus trozos, y solo l
     ARC.db = null;
     eq(n, 1); eq(hechos.join(), "-envios/e1,-partes/e1-0,-partes/e1-1"); eq(it1.limpio, true); eq(!!it2.limpio, false);
   });
+});
+test("Soldemi: todo es al crédito, solo registro, venga del número que venga", () => {
+  // Diba (16-dic-2026). Las del 16-dic llegaron de su número y no del 6229-2026, escritas de cuatro formas.
+  const doc = (cliente, proveedor) => ({ de:"50762292831", lectura:{ cliente, proveedor } });
+  ["FARMACIA SOL DE MI S A (40089)", "Farmacia Soldeni David/ Soldeni, S.A.", "9225 | FARMACIA SOLDEMY", "FARMACIA SOLDEMI, S.A."].forEach(c =>
+    eq(ppSoloRegistroDe(doc(c, "C. G. de Haseth")), "SOLDEMI", c));
+  eq(ppEsCompra(Object.assign(doc("SOLDEMI, S.A.", "Leterago"), { destino:"pagar" })), true, "no vuelve a pago");
+  eq(ppSoloRegistroDe(doc("BLVD QUINTA AVENIDA", "FARMACIA SOLDEMI")), "", "lo que EMITE Soldemi es una venta suya, no una compra");
+  eq(ppSoloRegistroDe(doc("Nancy Acosta", "Farmacias Europeas")), "");
+});
+test("proveedor de mercancía → registro al crédito; gasto → pago; el detalle del chat manda", () => {
+  // Diba (16-dic-2026).
+  const d = (clase, nota, extra) => Object.assign({ de:"50760449399", nota:nota || "", lectura:{ cliente:"BLVD", proveedor:"X", clase } }, extra || {});
+  eq(ppEsCompra(d("inventario")), true); eq(ppEsCompra(d("gasto")), false); eq(ppEsCompra(d(null)), false, "sin clase, a pago");
+  eq(ppEsCompra(d("gasto", "Para registro")), true, "lo que escribe quien la manda le gana a la clase");
+  eq(ppEsCompra(d("inventario", "pagar hoy")), false);
+  eq(ppEsCompra(d("inventario", "registro, pagar después")), true, "con las dos palabras no se decide por la nota: queda la clase");
+  eq(ppEsCompra(d("inventario", "", { destino:"pagar" })), false, "lo que eligió una persona en la página manda");
+  eq(ppDestinoDeNota("Ree caja menuda"), ""); eq(ppDestinoDeNota("compra al crédito"), "compra");
 });
 test("FARMACIA SOLDEMY (con Y) también es SOLDEMI", () => {
   const emps = ["FARMACIA", "SOLDEMI", "SHOPPING"];
