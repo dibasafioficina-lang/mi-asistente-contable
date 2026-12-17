@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.16a";
+var APP_VERSION = "2026.12.17a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -8209,8 +8209,8 @@ function ppAlLlegarPagadas(snap){
    en el inventario, no para pagar. Llega por la misma tarea y queda en la misma colección `bandeja`, pero no
    entra a «Facturas por revisar»: se ve en «Facturas de compra» (bloque Facturas) y baja a la PC en
    FACTURAS DE COMPRA/<EMPRESA>/. La lectura se conserva para cuando se arme el pago a crédito.
-   `destino` en el documento manda sobre el número: "pagar" la devuelve a «Facturas por revisar». */
-var PP_TELEFONOS_COMPRA = ["50762292026"];
+   `destino` en el documento manda: "pagar" la devuelve a «Facturas por revisar».
+   Desde el 17-dic-2026 el número que la manda ya no decide: todo es registro salvo lo que diga «pago» (ppEsCompra). */
 /* Empresas cuyas facturas son SOLO para registrar, nunca para pagar desde la app (Diba, 14-dic-2026: «que las
    facturas de premium y malabar nunca pasen para pago, solo para registro»). Se reconocen por el destinatario o por
    quien emite (las liquidaciones y las ventas de rechazo las emite Premium), o por `empresa` en el documento. Los
@@ -8231,15 +8231,16 @@ function ppSoloRegistroDe(x){
   for(var i=0; i<PP_SOLO_REGISTRO.length; i++) if(PP_SOLO_REGISTRO[i].re.test(PP_SOLO_REGISTRO[i].soloCliente ? cliente : todo)) return PP_SOLO_REGISTRO[i].empresa;
   return "";
 }
-/* ¿Registro al crédito o pago? (Diba, 16-dic-2026: «cuando son proveedores son para registro al crédito y no
-   para pago; cuando son gastos sí son para pago; el usuario va a mandar al chat el detalle para registro»).
-   En este orden: la empresa que es solo registro; lo que eligió una persona en la página (`destino`); lo que
-   escribió quien la mandó (`nota`: «registro», «al crédito» / «pagar», «para pago»); la clase que leyó la tarea
-   (`lectura.clase`: «inventario» = proveedor de mercancía → registro, «gasto» → pago); el número de inventario.
-   Sin nada de eso, a pago: una factura que no se paga es peor que una que se revisa de más. */
+/* ¿Registro al crédito o pago? (Diba, 17-dic-2026: «en teoría todas las facturas son para registro; solo las
+   que digan para pago son las que incluyes en la plantilla»). Antes (16-dic) la clase que leía la tarea
+   —inventario o gasto— y el número que la mandaba decidían, y lo que no decía nada iba a pago.
+   En este orden: la empresa que es solo registro (Premium, Malabar, Soldemi: ni «Es para pagar» las saca);
+   lo que eligió una persona en la página (`destino`); lo que escribió quien la mandó (`nota`): si dice pago
+   («para el pago de…», «pago de Félix», «pagar»; también «descontar» una nota de crédito, que se resta de un pago)
+   va a pagos. Todo lo demás, a registro. */
 function ppDestinoDeNota(nota){
   var t = String(nota||"").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
-  var reg = /\bREGISTR(O|AR)\b|\bAL CREDITO\b|\bA CREDITO\b/.test(t), pag = /\bPAGAR(LA|LO|LAS|LOS)?\b|\bPARA (EL )?PAGO\b/.test(t);
+  var reg = /\bREGISTR(O|AR)\b|\bAL CREDITO\b|\bA CREDITO\b/.test(t), pag = /\bPAGAR(LA|LO|LAS|LOS)?\b|\bPAGOS?\b|\bDESCONTAR(LA|LO|LAS|LOS)?\b/.test(t);
   return reg && !pag ? "compra" : pag && !reg ? "pagar" : "";
 }
 function ppEsCompra(x){
@@ -8247,12 +8248,7 @@ function ppEsCompra(x){
   if(ppSoloRegistroDe(x)) return true;                 // manda sobre «Es para pagar»: estas nunca van a pago
   if(x.destino==="pagar") return false;
   if(x.destino==="compra") return true;
-  var n = ppDestinoDeNota(x.nota);
-  if(n) return n==="compra";
-  var clase = x.lectura && typeof x.lectura.clase==="string" ? x.lectura.clase.toLowerCase() : "";
-  if(clase==="inventario") return true;
-  if(clase==="gasto") return false;
-  return PP_TELEFONOS_COMPRA.indexOf(String(x.de||"").replace(/\D/g, ""))!==-1;
+  return ppDestinoDeNota(x.nota)!=="pagar";
 }
 function ppCompraDeDoc(id, x){
   var foto = ppFotoId(x.foto);
@@ -8385,7 +8381,7 @@ function renderCompras(){
   if(m.plantilla===undefined) ppReleer();
   var compras = m.compras || [], grupos = cmpAgrupar(compras, m.plantilla ? m.plantilla.empresas : []);
   var h = '<div class="stage"><h3><span class="tag">COMPRAS</span> Facturas de compra para inventario</h3>' +
-    '<p class="desc">Las facturas que se mandan al WhatsApp para registrar la compra en el inventario, no para pagar. Llegan solas por número ('+PP_TELEFONOS_COMPRA.map(function(t){ return esc(t.replace(/^507/, "").replace(/(\d{4})(\d{4})/, "$1-$2")); }).join(", ")+') y bajan a la PC en la carpeta «FACTURAS DE COMPRA», una por empresa. Si una es para pagar, «Es para pagar» la pasa a la Plantilla de pagos STG.</p>' +
+    '<p class="desc">Las facturas que se mandan al WhatsApp para registrar la compra, no para pagar: todas, salvo las que quien las manda marca en el chat como para pago («Para el pago de…»). Bajan a la PC en la carpeta «FACTURAS DE COMPRA», una por empresa. Si una es para pagar, «Es para pagar» la pasa a la Plantilla de pagos STG.</p>' +
     (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') +
     (compras.length ? '' : '<div class="empty-skip">Todavía no llegó ninguna.</div>') +
     grupos.map(function(g){

@@ -6622,8 +6622,8 @@ test("renglones con el ITBMS incluido: valen si dan el total y el subtotal más 
 });
 test("facturas de compra: lo del número de inventario no va a pagos y baja en su carpeta", () => {
   // Diba (11-dic-2026): las del 6229-2026 son para registrar la compra en el inventario, no para pagar.
+  // Desde el 17-dic-2026 el número ya no decide: todo es registro salvo lo que diga «pago» (ver más abajo).
   eq(ppEsCompra({ de:"50762292026" }), true);
-  eq(ppEsCompra({ de:"50760449399" }), false, "los demás números siguen yendo a pagos");
   eq(ppEsCompra({ de:"50762292026", destino:"pagar" }), false, "«Es para pagar» la devuelve a pagos");
   eq(ppEsCompra({ de:"50760449399", destino:"compra" }), true);
   const F32 = n => String(n).repeat(32).slice(0, 32);
@@ -6632,7 +6632,7 @@ test("facturas de compra: lo del número de inventario no va a pagos y baja en s
     bandeja:[ { id:"wa-50762292026-934", data:{ de:"50762292026", foto:F32("a"), recibido:"2026-12-11 15:25", lectura:lec("Compañía Astor, S.A.", "7000250496", 1083.02) } },
               // Desde el 16-dic-2026 TODA factura a Soldemi es compra (al crédito), venga del número que venga:
               // la que va a pagos se prueba con otra empresa.
-              { id:"wa-50760449399-925", data:{ de:"50760449399", foto:F32("b"), recibido:"2026-12-11 10:00", lectura:Object.assign(lec("Uno", "1", 5), { cliente:"BLVD" }) } } ] };
+              { id:"wa-50760449399-925", data:{ de:"50760449399", nota:"para pago", foto:F32("b"), recibido:"2026-12-11 10:00", lectura:Object.assign(lec("Uno", "1", 5), { cliente:"BLVD" }) } } ] };
   const it = arcInventario(c, ["SOLDEMI", "FARMACIA", "BLVD"]);
   eq(arcRutas(it.map(x => Object.assign({}, x, { ext:"jpg" }))).join(" | "),
      "FACTURAS DE COMPRA/SOLDEMI/2026-12-10 COMPAÑÍA ASTOR, S.A 7000250496.jpg | FACTURAS/BLVD/2026-12-10 UNO 1.jpg");
@@ -6664,7 +6664,7 @@ test("Premium y Malabar: solo registro, nunca pago, ni con «Es para pagar»", (
   eq(ppSoloRegistroDe(doc("Premiomo tropical Exports", null)), "PREMIUM");
   eq(ppSoloRegistroDe(doc("Consumidor final", "PREMIUM TROPICAL EXPORTS")), "PREMIUM", "lo que emite Premium también");
   eq(ppEsCompra(doc("Malabar cafe", "X", { destino:"pagar" })), true, "«Es para pagar» no la devuelve a pagos");
-  eq(ppEsCompra(doc("BLVD QUINTA AVENIDA", "X")), false, "las demás siguen yendo a pagos");
+  eq(ppEsCompra(doc("BLVD QUINTA AVENIDA", "X", { nota:"Para el pago de X" })), false, "las demás, si dicen pago, van a pagos");
   eq(ppSoloRegistroDe(doc("SUPERMERCADO", "PREMIER")), "", "PREMIER no es Premium");
   eq(cmpEmpresaDe(doc("Malabar café", "Hidroponic"), { cliente:"Malabar café" }, ["BLVD"]), "MALABAR");
 });
@@ -6677,7 +6677,7 @@ test("lo bajado y terminado sale de la base; lo pendiente de pago se queda", () 
     pagadas:[{ id:"f-1-2", data:{ foto:F("f"), cuenta:"1", factura:"2", empresa:"BLVD" } }],
     bandeja:[ { id:"wa-1-1", data:{ de:"50763001147", foto:F("a"), lectura:lec("PREMIUM TROPICAL EXPORTS") } },
               { id:"wa-1-2", data:{ de:"50763001147", foto:F("a"), lectura:lec("PREMIUM TROPICAL EXPORTS") } },
-              { id:"wa-1-3", data:{ de:"50760449399", foto:F("b"), lectura:lec("BLVD") } } ] };
+              { id:"wa-1-3", data:{ de:"50760449399", nota:"para pago", foto:F("b"), lectura:lec("BLVD") } } ] };
   const it = arcInventario(c, ["BLVD"]);
   const de = f => it.filter(x => x.fuente.id === F(f))[0];
   eq(arcPasosBorrar(de("a")).map(p => p.ruta).join(), "bandeja/wa-1-1,bandeja/wa-1-2", "la compra repetida sale con sus dos documentos");
@@ -6714,15 +6714,23 @@ test("Soldemi: todo es al crédito, solo registro, venga del número que venga",
   eq(ppSoloRegistroDe(doc("BLVD QUINTA AVENIDA", "FARMACIA SOLDEMI")), "", "lo que EMITE Soldemi es una venta suya, no una compra");
   eq(ppSoloRegistroDe(doc("Nancy Acosta", "Farmacias Europeas")), "");
 });
-test("proveedor de mercancía → registro al crédito; gasto → pago; el detalle del chat manda", () => {
-  // Diba (16-dic-2026).
+test("todo es registro; solo lo que diga «pago» en el chat va a la plantilla", () => {
+  // Diba (17-dic-2026): «en teoría todas las facturas son para registro. Solo las que digan para pago son las que
+  // incluyes en la plantilla». Reemplaza la regla del 16-dic (la clase inventario/gasto y el número decidían).
   const d = (clase, nota, extra) => Object.assign({ de:"50760449399", nota:nota || "", lectura:{ cliente:"BLVD", proveedor:"X", clase } }, extra || {});
-  eq(ppEsCompra(d("inventario")), true); eq(ppEsCompra(d("gasto")), false); eq(ppEsCompra(d(null)), false, "sin clase, a pago");
-  eq(ppEsCompra(d("gasto", "Para registro")), true, "lo que escribe quien la manda le gana a la clase");
-  eq(ppEsCompra(d("inventario", "pagar hoy")), false);
-  eq(ppEsCompra(d("inventario", "registro, pagar después")), true, "con las dos palabras no se decide por la nota: queda la clase");
-  eq(ppEsCompra(d("inventario", "", { destino:"pagar" })), false, "lo que eligió una persona en la página manda");
+  eq(ppEsCompra(d(null)), true, "sin nada en el chat, a registro");
+  eq(ppEsCompra(d("gasto")), true, "la clase que lee la tarea ya no la manda a pago");
+  eq(ppEsCompra(d("inventario", "Para el pago de Zuellen")), false, "así escribe Shopping Market");
+  eq(ppEsCompra(d(null, "Pago de Félix")), false);
+  eq(ppEsCompra(d(null, "PAGOS PARA SHOPPING CENTER")), false);
+  eq(ppEsCompra(d(null, "pagar hoy")), false);
+  eq(ppEsCompra(d(null, "Nc de zuellen")), true, "una nota de crédito sin «pago» se registra");
+  eq(ppEsCompra(d(null, "Descontar nota de crédito de AF Comercial")), false, "la que se descuenta de un pago va con el pago");
+  eq(ppEsCompra(d(null, "registro, pagar después")), true, "con las dos palabras no decide la nota: queda registro");
+  eq(ppEsCompra(d(null, "", { destino:"pagar" })), false, "«Es para pagar» en la página manda");
+  eq(ppEsCompra(d(null, "para pago", { destino:"compra" })), true);
   eq(ppDestinoDeNota("Ree caja menuda"), ""); eq(ppDestinoDeNota("compra al crédito"), "compra");
+  eq(ppDestinoDeNota("Para pago a matadero Chiriquí"), "pagar");
 });
 test("FARMACIA SOLDEMY (con Y) también es SOLDEMI", () => {
   const emps = ["FARMACIA", "SOLDEMI", "SHOPPING"];
@@ -7105,7 +7113,8 @@ testAsync("el turno de una empresa lo tiene una sola pestaña a la vez", async (
    mandó y cuándo— y se va con él. */
 const ppFacturaWA = (o) => Object.assign({ lectura: { proveedor: "TRANSPORTE KALIR SMILE", numero: "3404", cliente: "BLVD Quinta Ave",
   lineas: [{ descripcion: "a", total: 3 }, { descripcion: "b", total: 12 }], total: 15, manuscrito: true, dudas: [] },
-  foto: "0123456789abcdef0123456789abcdef", nombre: "Diba", de: "50762292831", recibido: "2026-11-16 23:28:13", mensaje: 4 }, o || {});
+  foto: "0123456789abcdef0123456789abcdef", nombre: "Diba", de: "50762292831", recibido: "2026-11-16 23:28:13", mensaje: 4,
+  nota: "para pago" }, o || {});   // desde el 17-dic-2026 sin «pago» en el chat iría a registro
 testAsync("una factura de WhatsApp aparece para revisar, con su foto y su propuesta", async () => {
   const F = baseFalsa({ "plantilla/BLVD": ppDocBLVD(), "bandeja/wa-4": ppFacturaWA() });
   await ppAbrirConBase(F);
@@ -7225,7 +7234,7 @@ testAsync("al generarse, cada factura del pago unificado queda en pagadas con la
   ppCerrarBase();
 });
 testAsync("una factura de WhatsApp con datos raros no rompe la pantalla ni carga una imagen de afuera", async () => {
-  const F = baseFalsa({ "plantilla/BLVD": ppDocBLVD(), "bandeja/x": { lectura: "<b>hola</b>", foto: "https://malo.example/x.png", nombre: "<i>N</i>" }, "bandeja/y": "nada" });
+  const F = baseFalsa({ "plantilla/BLVD": ppDocBLVD(), "bandeja/x": { nota: "para pago", lectura: "<b>hola</b>", foto: "https://malo.example/x.png", nombre: "<i>N</i>" }, "bandeja/y": "nada" });
   await ppAbrirConBase(F);
   const h = store.pagosArea4.innerHTML;
   eq(STATE.mod4.bandeja.length, 1); eq(STATE.mod4.bandeja[0].mini, "");
@@ -7857,7 +7866,7 @@ test("bajar a la PC: todo en un ZIP, por tipo de documento y por empresa", () =>
     plantilla:[], bajados:[{ id:"foto-" + F32("b") }],
     planillas:[ { id:"wa-1-10", data:{ archivo:F32("a"), recibido:"2026-11-30 10:00", lectura:{ empresa:"BLVD QUINTA AVENIDA, S.A (484)", fecha:"2026-11-30", totales:tot } } },
                 { id:"wa-1-11", data:{ archivo:F32("c"), recibido:"2026-11-30 11:00", lectura:{ empresa:"BLVD QUINTA AVENIDA, S.A (484)", fecha:"2026-11-30", totales:tot } } } ],
-    bandeja:[ { id:"wa-2-1", data:{ foto:F32("d"), recibido:"2026-12-01 09:00", lectura:{ cliente:"Shoping Center Building", proveedor:"Ferretería Uno", numero:"0001234", fecha:"2026-11-28" } } } ],
+    bandeja:[ { id:"wa-2-1", data:{ nota:"para pago", foto:F32("d"), recibido:"2026-12-01 09:00", lectura:{ cliente:"Shoping Center Building", proveedor:"Ferretería Uno", numero:"0001234", fecha:"2026-11-28" } } } ],
     pagos:[ { id:"p1", data:{ foto:F32("b"), empresa:"BLVD", nombre:"ROSY MIRANDA TRANSPORTE KALIR", factura:"3404", ts:Date.UTC(2026, 10, 20, 15) } } ],
     pagadas:[ { id:"f-1-3404", data:{ foto:F32("b"), empresa:"BLVD", proveedor:"TRANSPORTE KALIR SMILE", factura:"3404", fecha:"2026-12-02", cuenta:"1" } } ],
     regpagos:[], estprov:[], envios:[]
@@ -7877,7 +7886,7 @@ test("bajar a la PC: cada archivo dice cuándo se compartió", () => {
   const tot = { ingreso:100, deduccion:-10, retencion:-5, neto:85 };
   const c = { plantilla:[], bajados:[], regpagos:[], estprov:[],
     planillas:[ { id:"wa-1-10", data:{ archivo:F32("a"), recibido:"2026-11-30 10:05", lectura:{ empresa:"BLVD QUINTA AVENIDA, S.A", fecha:"2026-11-30", totales:tot } } } ],
-    bandeja:[ { id:"wa-2-1", data:{ foto:F32("d"), recibido:"2026-12-01 09:00", lectura:{ cliente:"BLVD", proveedor:"Uno", numero:"1", fecha:"2026-11-28" } } } ],
+    bandeja:[ { id:"wa-2-1", data:{ nota:"para pago", foto:F32("d"), recibido:"2026-12-01 09:00", lectura:{ cliente:"BLVD", proveedor:"Uno", numero:"1", fecha:"2026-11-28" } } } ],
     pagos:[ { id:"p1", data:{ foto:F32("d"), empresa:"BLVD", nombre:"UNO", factura:"1", recibido:"2026-12-01 09:00", ts:Date.UTC(2026, 11, 2, 15) } } ],
     pagadas:[],
     envios:[ { id:"wa-50760449399-576", data:{ empresa:"BLVD", mes:"2026-12", casilla:"estPdf", nombre:"St Georges 1 al 04-12-2026.pdf", tam:10, partes:1,
@@ -7962,7 +7971,7 @@ test("estados de proveedores: un estado que llega como foto se acepta", () => {
 test("bajar a la PC: el aviso del menú cuenta lo mismo que «Bajar lo nuevo»", () => {
   const F32 = n => String(n).repeat(32).slice(0, 32);
   const c = { plantilla:[{ id:"BLVD", data:{ empresa:"BLVD" } }], bajados:[{ id:"foto-" + F32("b") }], planillas:[], pagos:[], regpagos:[], estprov:[], envios:[],
-    bandeja:[ { id:"x1", data:{ foto:F32("d"), lectura:{ cliente:"BLVD", proveedor:"UNO", numero:"1", fecha:"2026-11-28" } } },
+    bandeja:[ { id:"x1", data:{ nota:"para pago", foto:F32("d"), lectura:{ cliente:"BLVD", proveedor:"UNO", numero:"1", fecha:"2026-11-28" } } },
               { id:"x2", data:{ foto:F32("b"), lectura:{ cliente:"BLVD", proveedor:"DOS", numero:"2", fecha:"2026-11-28" } } } ],
     pagadas:[] };
   const r = arcContarNuevos(c);
