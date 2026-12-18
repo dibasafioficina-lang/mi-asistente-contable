@@ -8221,7 +8221,7 @@ function ppAlLlegarPagadas(snap){
 // confiable que la de una foto elegida a mano: pasa por ppNormalizarLectura y por el mismo cruce.
 /* Facturas de COMPRA para inventario (Diba, 11-dic-2026): lo que manda el 6229-2026 es para registrar la compra
    en el inventario, no para pagar. Llega por la misma tarea y queda en la misma colección `bandeja`, pero no
-   entra a «Facturas por revisar»: se ve en «Facturas de compra» (bloque Facturas) y baja a la PC en
+   entra a «Facturas por revisar»: se ve en «Facturas de compra» (bloque Proveedores) y baja a la PC en
    FACTURAS DE COMPRA/<EMPRESA>/. La lectura se conserva para cuando se arme el pago a crédito.
    `destino` en el documento manda: "pagar" la devuelve a «Facturas por revisar».
    Desde el 17-dic-2026 el número que la manda ya no decide: todo es registro salvo lo que diga «pago» (ppEsCompra). */
@@ -12753,7 +12753,7 @@ function renderMenu(){
       enabled:true, icon:"📄", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
       tagText:"PDF", action:"Abrir"}
   ];
-  // El menú en bloques (Diba, 2-dic-2026): Bancos (antes Conciliaciones), Pagos, Estados de cuenta y Facturas (vacío por ahora).
+  // El menú en bloques (Diba, 2-dic-2026; renombrados el 18-dic-2026): Bancos, Pagos, Proveedores y RRHH. El número sale del orden.
   var porId = {}; mods.forEach(function(m){ porId[m.id] = m; });
   MENU_BLOQUES.forEach(function(b, i){
     var sec = document.createElement("div");
@@ -12772,8 +12772,8 @@ var MENU_BLOQUES = [
   // Su código sigue, sin acceso, como el módulo 2.
   { titulo:"Bancos", modulos:["prestamos", "modulo3"] },
   { titulo:"Pagos", modulos:["modulo4", "modulo5", "modulo7"] },
-  { titulo:"Proveedores", modulos:["modulo6"] },   // antes «Estados de cuenta» (Diba, 18-dic-2026)
-  { titulo:"Facturas", modulos:["compras"] },
+  // Antes «Estados de cuenta»; las Facturas de compra entran acá y el bloque «Facturas» desaparece (Diba, 18-dic-2026).
+  { titulo:"Proveedores", modulos:["modulo6", "compras"] },
   { titulo:"RRHH", modulos:["planillas", "liquidaciones"] }     // Diba, 18-dic-2026
 ];
 function tarjetaModulo(m){
