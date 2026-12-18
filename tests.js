@@ -6758,12 +6758,28 @@ testAsync("historial de descargas: se anota solo si la descarga se entregó, con
 });
 testAsync("arcLimpiar borra primero el documento y después sus trozos, y solo lo ya bajado", () => {
   const hechos = [];
+  ARC.dueno = undefined; global.claude = { use: n => Promise.resolve(n==="user" ? { isOwner: () => Promise.resolve(true) } : null) };
   ARC.db = { doc: r => ({ delete: () => { hechos.push("-" + r); return Promise.resolve(); }, set: () => { hechos.push("=" + r); return Promise.resolve(); } }) };
   const it1 = { bajado:true, borrar:{ docs:["envios/e1"], trozos:{ col:"partes", id:"e1", n:2 } } }, it2 = { bajado:false, borrar:{ docs:["envios/e2"] } };
   return arcLimpiar([it1, it2]).then(n => {
-    ARC.db = null;
+    ARC.db = null; delete global.claude; ARC.dueno = undefined;
     eq(n, 1); eq(hechos.join(), "-envios/e1,-partes/e1-0,-partes/e1-1"); eq(it1.limpio, true); eq(!!it2.limpio, false);
   });
+});
+/* Diba (18-dic-2026): «asegurate que solo se borre cuando bajo a la PC yo, para no perder la información si otro
+   lo baja». Antes cualquiera del equipo que bajaba lo marcaba bajado y lo borraba: la copia quedaba en SU PC. */
+testAsync("solo la dueña borra lo bajado: otro del equipo, o sin saber quién mira, no borra nada", async () => {
+  const hechos = [];
+  ARC.db = { doc: r => ({ delete: () => { hechos.push("-" + r); return Promise.resolve(); }, set: () => { hechos.push("=" + r); return Promise.resolve(); } }) };
+  const it = () => ({ bajado:true, borrar:{ docs:["envios/e1"], trozos:{ col:"partes", id:"e1", n:1 } } });
+  ARC.dueno = undefined; global.claude = { use: n => Promise.resolve(n==="user" ? { isOwner: () => Promise.resolve(false) } : null) };
+  eq(await arcLimpiar([it()]), 0, "otro usuario");
+  ARC.dueno = undefined; global.claude = { use: () => Promise.resolve(null) };
+  eq(await arcLimpiar([it()]), 0, "el visor no dice quién mira");
+  ARC.dueno = undefined; delete global.claude;
+  eq(await arcLimpiar([it()]), 0, "fuera de claude.ai");
+  eq(hechos.length, 0, "nada borrado");
+  ARC.db = null; ARC.dueno = undefined;
 });
 test("Soldemi: todo es al crédito, solo registro, venga del número que venga", () => {
   // Diba (16-dic-2026). Las del 16-dic llegaron de su número y no del 6229-2026, escritas de cuatro formas.

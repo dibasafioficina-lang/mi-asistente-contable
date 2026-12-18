@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.18d";
+var APP_VERSION = "2026.12.18e";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -11504,7 +11504,9 @@ function epBajarZip(empresa, lista, soloNuevos){
     if(!archivos.length) return false;
     return guardarArchivo(epNombreZip(empresa), epZip(archivos), "application/zip", archivos.map(function(a){ return a.ruta; }));
   }).then(function(ok){
-    if(ok){ var ahora = Date.now(); archivos.forEach(function(a){ B.db.doc("estprov/"+a.e.id).update({ bajado:ahora }).catch(function(){}); }); }
+    // Solo lo que baja la dueña queda marcado (y después se borra): la copia de otro no cuenta.
+    if(ok) return arcEsDueno().then(function(d){ if(!d) return; var ahora = Date.now(); archivos.forEach(function(a){ B.db.doc("estprov/"+a.e.id).update({ bajado:ahora }).catch(function(){}); }); });
+  }).then(function(){
     if(fallas.length) avisar("Quedaron fuera del ZIP:\n\n· "+fallas.join("\n· "));
   }).then(function(){ m.bajando = ""; epRedibujar(); });
 }
@@ -11783,7 +11785,9 @@ function rgBajarZip(empresa, lista, soloNuevos){
     if(!archivos.length) return false;
     return guardarArchivo(rgNombreZip(empresa), epZip(archivos), "application/zip", archivos.map(function(a){ return a.ruta; }));
   }).then(function(ok){
-    if(ok){ var ahora = Date.now(); archivos.forEach(function(a){ B.db.doc("regpagos/"+a.e.id).update({ bajado:ahora }).catch(function(){}); }); }
+    // Solo lo que baja la dueña queda marcado (y después se borra): la copia de otro no cuenta.
+    if(ok) return arcEsDueno().then(function(d){ if(!d) return; var ahora = Date.now(); archivos.forEach(function(a){ B.db.doc("regpagos/"+a.e.id).update({ bajado:ahora }).catch(function(){}); }); });
+  }).then(function(){
     if(fallas.length) avisar("Quedaron fuera del ZIP:\n\n· "+fallas.join("\n· "));
   }).then(function(){ m.bajando = ""; rgRedibujar(); });
 }
@@ -12075,7 +12079,22 @@ function arcPasosBorrar(it){
   (b.fotos||[]).forEach(function(f){ var d = Object.assign({}, f.data); delete d.foto; pasos.push({ ruta:"pagadas/"+f.id, datos:d }); });
   return pasos;
 }
+/* ¿Quien mira la página es su dueña (Diba)? Solo lo que baja ella cuenta como bajado y solo ella borra
+   (Diba, 18-dic-2026: «asegurate que solo se borre cuando bajo a la PC yo, para no perder la información si
+   otro lo baja»). Antes cualquiera del equipo que usara «Bajar a la PC» lo marcaba bajado y lo borraba de la
+   base: la copia quedaba en SU PC, no en la de Diba. Sin respuesta (fuera de claude.ai, un visor viejo) es
+   false: ante la duda no se borra nada. */
+function arcEsDueno(){
+  if(ARC.dueno===true || ARC.dueno===false) return Promise.resolve(ARC.dueno);
+  var c = typeof window!=="undefined" ? window.claude : null;
+  if(!c || typeof c.use!=="function") return Promise.resolve(false);
+  return c.use("user").then(function(u){ return u && typeof u.isOwner==="function" ? u.isOwner() : false; })
+    .then(function(v){ ARC.dueno = v===true; return ARC.dueno; }, function(){ return false; });
+}
 function arcLimpiar(items){
+  return arcEsDueno().then(function(dueno){ return dueno ? arcLimpiarYa(items) : 0; });
+}
+function arcLimpiarYa(items){
   var lista = (items||[]).filter(function(it){ return it.bajado && arcPasosBorrar(it).length; });
   if(!lista.length || !ARC.db) return Promise.resolve(0);
   var hechos = 0, i = 0;
@@ -12107,9 +12126,11 @@ function arcBajar(soloNuevos){
     var rutas = arcRutas(traidos.map(function(t){ return t.it; }));
     var porMod = {};
     traidos.forEach(function(t, k){ var mod = HS_CARPETA_MODULO[t.it.carpeta] || "archivo"; (porMod[mod] = porMod[mod] || []).push(rutas[k]); });
-    return guardarArchivo(arcNombreZip(), epZip(traidos.map(function(t, k){ return { ruta:rutas[k], datos:t.datos }; })), "application/zip", porMod);
+    return guardarArchivo(arcNombreZip(), epZip(traidos.map(function(t, k){ return { ruta:rutas[k], datos:t.datos }; })), "application/zip", porMod)
+      .then(function(ok){ return ok && arcEsDueno().then(function(d){ return d ? "dueno" : "copia"; }); });
   }).then(function(ok){
-    if(ok){
+    if(ok==="copia") ARC.ok = "Se bajaron "+traidos.length+" archivo"+(traidos.length===1?"":"s")+" a tu PC. Es una copia: siguen en la página como nuevos hasta que los baje la dueña de la página.";
+    if(ok==="dueno"){
       var ahora = Date.now(), j = 0;
       traidos.forEach(function(t){ t.it.bajado = true; });
       ARC.ok = "Se bajaron "+traidos.length+" archivo"+(traidos.length===1?"":"s")+". Descomprimí el ZIP en tu carpeta de la PC.";
