@@ -50,7 +50,7 @@ Verifica su propia lectura contra los totales que el navegador declara al pie (`
 
 Cada módulo sigue la misma plantilla: N espacios de carga de Excel (identificados con nombre/patrón esperado + estado "Sin subir"/"Subido: [nombre]"), detección automática de columnas por nombre de encabezado (tolerante a acentos/mayúsculas, soporta encabezados en 1 o 2 filas), lógica de comparación propia del módulo, y un checklist de hallazgos agrupado por paso/etapa, exportable a Excel (columnas: paso, fecha, banco/cuenta, hallazgo, fuente, corregido).
 
-**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulo 1, Préstamos bancarios —en lugar del 2 desde el 12-dic-2026— y el buzón bancario 3), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) 4 Facturas (Facturas de compra, desde el 11-dic-2026) y 5 RRHH (Planillas y Liquidaciones, desde el 18-dic-2026). Un módulo nuevo se suma en `mods` y en su bloque.
+**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulo 1, Préstamos bancarios —en lugar del 2 desde el 12-dic-2026— y el buzón bancario 3, que en el menú se llama «Estados de cta bancarios» desde el 18-dic-2026), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) 4 Facturas (Facturas de compra, desde el 11-dic-2026) y 5 RRHH (Planillas y Liquidaciones, desde el 18-dic-2026). Un módulo nuevo se suma en `mods` y en su bloque.
 
 Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pendientes (1), multi-etapa (varios, con pasos encadenados).
 
@@ -61,7 +61,7 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 | 1 | Conciliador Caja y Banco | Construido — ver PRD específico abajo |
 | 2 | Retenciones a empleados | Fuera del menú desde el 12-dic-2026 (Diba): su lugar lo ocupa «Préstamos bancarios». El código sigue, sin acceso |
 | — | Préstamos bancarios | Construido (12-dic-2026) — los desgloses de préstamos de cada empresa con los bancos. Ver abajo |
-| 3 | Conciliación bancaria | Construido (1-dic-2026) — buzón donde el equipo manda los archivos del mes y quien concilia los carga en el Módulo 1. Reemplaza al «Conciliador de auxiliares». Ver abajo |
+| 3 | Estados de cta bancarios (antes «Conciliación bancaria», renombrado por Diba el 18-dic-2026) | Construido (1-dic-2026) — buzón donde el equipo manda los archivos del mes y quien concilia los carga en el Módulo 1. Reemplaza al «Conciliador de auxiliares». Ver abajo |
 | 4 | Plantilla de pagos STG | Construido — plantilla madre compartida y editable, generador del archivo, lectura de facturas desde fotos y entrada automática desde WhatsApp. Ver abajo |
 | 5 | Plantilla de pagos Banistmo | Retenciones de planilla (plantilla general, 26-nov-2026) y lectura de la planilla en PDF que llega por WhatsApp, con el archivo de retenciones y el de salarios aparte (30-nov-2026). Pendiente: los pagos a proveedores por Banistmo. Ver abajo |
 | 6 | Estados de cuenta de proveedores | Construido (2-dic-2026) — los estados que mandan los proveedores por WhatsApp, por empresa, bajados en un ZIP por empresa para la carpeta de la PC. Ver abajo |
@@ -147,6 +147,16 @@ Pedido de Diba (12-dic-2026): los desgloses de préstamo que mandó por WhatsApp
 - Vista `prestamos` (`renderPrestamos`, `prAgrupar`): por empresa, con quién lo mandó y cuándo, Descargar y ✕; se puede subir un PDF a mano con empresa y nota.
 - **A la PC** en `PRESTAMOS/<EMPRESA>/<fecha en que se compartió> Prestamo <número>.pdf`.
 - **Por WhatsApp**: paso b3 de las instrucciones **v8** de la tarea (el PDF suele venir escaneado y girado: se lee como imagen).
+
+### Historial de descargas
+
+Pedido de Diba (18-dic-2026): «en cada módulo debe quedar el historial de cada mes del nombre del archivo que se bajó, solo el texto de referencia». Como lo bajado y terminado sale de la base (`arcLimpiar`), el historial es lo único que queda de lo que se bajó.
+
+- `historial/<modulo>-<id>` `{modulo, mes:"AAAA-MM", nombres:[…], de, ts}`, un documento por descarga, **solo texto**: nunca el archivo.
+- Lo anota `guardarArchivo` **después** de que la descarga se entregó (la rechazada no se anota). Sin el 4º argumento anota el nombre del archivo en el módulo de la vista actual; con un arreglo, esos nombres (lo que va dentro de un ZIP: módulos 6 y 7); con `{modulo:[…]}`, cada módulo lo suyo — el ZIP de «Bajar a la PC» reparte por `HS_CARPETA_MODULO` (PLANILLAS → planillas, FACTURAS → módulo 4, ESTADOS BANCARIOS → módulo 3, etc.).
+- Se ve al pie de cada módulo, plegado y por mes (`hsHtml`), en un contenedor propio debajo de `#app` (`hsPintar`, llamado desde `render`): así no hay que tocar cada pantalla y sobrevive a sus redibujos.
+- Empieza el 18-dic-2026: lo bajado antes no tiene nombre guardado (`bajados` solo guarda la clave).
+- `historial` **no** está en el respaldo de Supabase todavía: hay que sumarlo en los dos lados (el `check` de `respaldo.docs` y el paso 7 de la tarea) si se quiere.
 
 ### RRHH: Planillas y Liquidaciones
 

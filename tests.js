@@ -6696,6 +6696,42 @@ test("lo bajado y terminado sale de la base; lo pendiente de pago se queda", () 
   eq(rpPlanillaTerminada({ errores:[], pendientes:[], externas:[], internas:[], salarios:[] }), true);
   eq(rpPlanillaTerminada({ errores:[], pendientes:[{}], externas:[], internas:[], salarios:[] }), false, "con pendientes no está terminada");
 });
+// Diba (18-dic-2026): «en cada módulo debe quedar el historial de cada mes del nombre del archivo que se bajó,
+// solo el texto de referencia».
+test("historial de descargas: cada carpeta de «Bajar a la PC» tiene su módulo y se agrupa por mes", () => {
+  ["PLANILLAS","FACTURAS","FACTURAS DE COMPRA",RG_CARPETA,"ESTADOS DE CUENTA","ESTADOS BANCARIOS","PRESTAMOS","LIQUIDACIONES"]
+    .forEach(c => eq(!!HS_MODULOS[HS_CARPETA_MODULO[c]], true, c+" tiene módulo"));
+  eq(hsValido("x", { modulo:"modulo4", mes:"2026-12", nombres:["a.txt", 3, "<b>x</b>"], ts:5 }).nombres.join("|"), "a.txt|b x /b", "solo texto, sin etiquetas");
+  eq(hsValido("x", { modulo:"otro", mes:"2026-12", nombres:["a"] }), null, "un módulo que no existe no entra");
+  eq(hsValido("x", { modulo:"modulo4", mes:"2026-13", nombres:["a"] }), null);
+  eq(hsValido("x", { modulo:"modulo4", mes:"2026-12", nombres:[] }), null);
+  const docs = [ { modulo:"modulo4", mes:"2026-11", nombres:["n1"], ts:1 }, { modulo:"modulo4", mes:"2026-12", nombres:["d1"], ts:2 },
+                 { modulo:"modulo4", mes:"2026-12", nombres:["d2","d3"], ts:3 }, { modulo:"compras", mes:"2026-12", nombres:["c"], ts:4 } ];
+  const g = hsAgrupar(docs, "modulo4");
+  eq(g.map(x => x.mes + ":" + x.bajadas.map(b => b.nombres.join("+")).join(",")).join(" | "), "2026-12:d2+d3,d1 | 2026-11:n1", "del mes más reciente al más viejo");
+  HS.docs = docs.map((d, i) => hsValido("h"+i, d)); HS.listo = true;
+  const h = hsHtml("modulo4");
+  eq(/Historial de descargas/.test(h) && /4 archivos bajados/.test(h) && /diciembre 2026/.test(h), true);
+  eq(/>c</.test(h), false, "lo de otro módulo no se mezcla");
+  HS.docs = []; HS.listo = false;
+});
+testAsync("historial de descargas: se anota solo si la descarga se entregó, con los nombres de adentro del ZIP", async () => {
+  const esc = [];
+  const db = { doc: r => ({ set: d => { esc.push([r, d]); return Promise.resolve(); } }), collection: () => ({ onSnapshot(){} }) };
+  let entrega = true;
+  global.claude = { use: n => Promise.resolve(n === "db" ? db : n === "downloads" ? { save: () => entrega ? Promise.resolve() : Promise.reject({ code:"declined" }) } : null) };
+  HS.iniciada = false; HS.db = null;
+  STATE.view = "modulo4";
+  eq(await guardarArchivo("pago proveedores STG BLVD.txt", "x", "text/plain"), true); await ppTic();
+  eq(esc.length, 1); eq(/^historial\/modulo4-/.test(esc[0][0]), true); eq(esc[0][1].nombres.join(), "pago proveedores STG BLVD.txt");
+  entrega = false;
+  eq(await guardarArchivo("otro.txt", "x", "text/plain"), false); await ppTic();
+  eq(esc.length, 1, "rechazada, no se anota");
+  entrega = true; STATE.view = "archivo";
+  await guardarArchivo("MI ASISTENTE CONTABLE.zip", "x", "application/zip", { compras:["FACTURAS DE COMPRA/A/x.jpg"], liquidaciones:["LIQUIDACIONES/N/y.pdf"] }); await ppTic();
+  eq(esc.slice(1).map(e => e[1].modulo + ":" + e[1].nombres.join()).sort().join(" | "), "compras:FACTURAS DE COMPRA/A/x.jpg | liquidaciones:LIQUIDACIONES/N/y.pdf", "cada módulo lo suyo");
+  delete global.claude; HS.iniciada = false; HS.db = null; STATE.view = "menu";
+});
 testAsync("arcLimpiar borra primero el documento y después sus trozos, y solo lo ya bajado", () => {
   const hechos = [];
   ARC.db = { doc: r => ({ delete: () => { hechos.push("-" + r); return Promise.resolve(); }, set: () => { hechos.push("=" + r); return Promise.resolve(); } }) };

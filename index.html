@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.18a";
+var APP_VERSION = "2026.12.18b";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -915,7 +915,21 @@ function leerLibro(bytes){
    lo pidió — y puede decir que no.
    Por eso devuelve una promesa con true/false: quien llama tiene que saber si el archivo de verdad se
    entregó antes de dar nada por hecho (ver «Plantilla generada»). */
-function guardarArchivo(nombre, datos, mime){
+/* `contenido` (opcional): qué anotar en el historial de descargas (ver «Historial de descargas»). Sin él se anota
+   el nombre del archivo en el módulo de la vista actual; un arreglo, esos nombres (lo que va dentro de un ZIP);
+   un objeto {modulo:[nombres]}, cada módulo lo suyo (el ZIP de «Bajar a la PC»); false, nada. */
+function guardarArchivo(nombre, datos, mime, contenido){
+  return guardarArchivoSinHistorial(nombre, datos, mime).then(function(ok){
+    if(ok && contenido!==false){
+      try{
+        if(contenido && !Array.isArray(contenido)) Object.keys(contenido).forEach(function(mod){ hsAnotar(mod, contenido[mod]); });
+        else hsAnotar(hsModuloDeVista(STATE.view), contenido || [nombre]);
+      }catch(e){}
+    }
+    return ok;
+  });
+}
+function guardarArchivoSinHistorial(nombre, datos, mime){
   function porEnlace(){
     var blob = datos instanceof Blob ? datos : new Blob([datos], { type: mime || "application/octet-stream" });
     var a = document.createElement("a");
@@ -11128,7 +11142,7 @@ function renderModulo3(){
   if(!f.mes) f.mes = cbMesAnterior();
   if(!m.de) m.de = cbTexto(leerPrefs().conciliacionDe, 60);
   cbIniciarBase();
-  var crumb = '<div class="crumb"><button id="backBtn3">← Menú</button><span>/</span><span>Conciliación bancaria</span></div>';
+  var crumb = '<div class="crumb"><button id="backBtn3">← Menú</button><span>/</span><span>Estados de cta bancarios</span></div>';
   if(B.estado==="local"){
     app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">BUZÓN</span> Solo dentro de claude.ai</h3>' +
       '<p class="desc">El buzón de archivos usa la base compartida de la página, que existe solo cuando se abre dentro de claude.ai con tu cuenta. Como página suelta, subí los archivos directo en el Conciliador Caja y Banco.</p></div>';
@@ -11484,7 +11498,7 @@ function epBajarZip(empresa, lista, soloNuevos){
   }
   return sig().then(function(){
     if(!archivos.length) return false;
-    return guardarArchivo(epNombreZip(empresa), epZip(archivos), "application/zip");
+    return guardarArchivo(epNombreZip(empresa), epZip(archivos), "application/zip", archivos.map(function(a){ return a.ruta; }));
   }).then(function(ok){
     if(ok){ var ahora = Date.now(); archivos.forEach(function(a){ B.db.doc("estprov/"+a.e.id).update({ bajado:ahora }).catch(function(){}); }); }
     if(fallas.length) avisar("Quedaron fuera del ZIP:\n\n· "+fallas.join("\n· "));
@@ -11763,7 +11777,7 @@ function rgBajarZip(empresa, lista, soloNuevos){
   }
   return sig().then(function(){
     if(!archivos.length) return false;
-    return guardarArchivo(rgNombreZip(empresa), epZip(archivos), "application/zip");
+    return guardarArchivo(rgNombreZip(empresa), epZip(archivos), "application/zip", archivos.map(function(a){ return a.ruta; }));
   }).then(function(ok){
     if(ok){ var ahora = Date.now(); archivos.forEach(function(a){ B.db.doc("regpagos/"+a.e.id).update({ bajado:ahora }).catch(function(){}); }); }
     if(fallas.length) avisar("Quedaron fuera del ZIP:\n\n· "+fallas.join("\n· "));
@@ -12087,7 +12101,9 @@ function arcBajar(soloNuevos){
   return sig().then(function(){
     if(!traidos.length) return false;
     var rutas = arcRutas(traidos.map(function(t){ return t.it; }));
-    return guardarArchivo(arcNombreZip(), epZip(traidos.map(function(t, k){ return { ruta:rutas[k], datos:t.datos }; })), "application/zip");
+    var porMod = {};
+    traidos.forEach(function(t, k){ var mod = HS_CARPETA_MODULO[t.it.carpeta] || "archivo"; (porMod[mod] = porMod[mod] || []).push(rutas[k]); });
+    return guardarArchivo(arcNombreZip(), epZip(traidos.map(function(t, k){ return { ruta:rutas[k], datos:t.datos }; })), "application/zip", porMod);
   }).then(function(ok){
     if(ok){
       var ahora = Date.now(), j = 0;
@@ -12529,7 +12545,80 @@ function mdBind(){
   if(s) s.onclick = function(){ mdEnviar(); };
 }
 
-function render(){
+/* ---- Historial de descargas (Diba, 18-dic-2026) ----
+   «En cada módulo debe quedar el historial de cada mes del nombre del archivo que se bajó, solo el texto de
+   referencia». Lo bajado y terminado sale de la base (arcLimpiar), así que esto es lo único que queda: el nombre,
+   cuándo y quién, sin el archivo. Un documento por descarga en `historial/<id>` {modulo, mes, nombres, de, ts}; se
+   anota después de que la descarga se entregó (guardarArchivo). Se ve al pie de cada módulo, plegado, por mes. */
+var HS = { db:null, iniciada:false, docs:[], listo:false };
+var HS_MODULOS = { modulo1:1, modulo3:1, modulo4:1, modulo5:1, modulo6:1, modulo7:1, compras:1, prestamos:1, planillas:1, liquidaciones:1, archivo:1 };
+var HS_CARPETA_MODULO = { "PLANILLAS":"planillas", "FACTURAS":"modulo4", "FACTURAS DE COMPRA":"compras", "REGISTRO DE PLANTILLA DE PAGOS":"modulo7",
+  "ESTADOS DE CUENTA":"modulo6", "ESTADOS BANCARIOS":"modulo3", "PRESTAMOS":"prestamos", "LIQUIDACIONES":"liquidaciones" };
+function hsModuloDeVista(v){ return HS_MODULOS[v] ? v : "archivo"; }
+function hsMes(ts){ var d = new Date(ts); return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2); }
+function hsValido(id, x){
+  if(!x || typeof x!=="object" || !HS_MODULOS[x.modulo] || !cbMesValido(x.mes) || !Array.isArray(x.nombres)) return null;
+  var nombres = x.nombres.filter(function(n){ return typeof n==="string"; }).slice(0, 500).map(function(n){ return cbTexto(n, 200); }).filter(Boolean);
+  if(!nombres.length) return null;
+  return { id:String(id), modulo:x.modulo, mes:x.mes, nombres:nombres, de:cbTexto(x.de, 60), ts:typeof x.ts==="number" ? x.ts : 0 };
+}
+function hsIniciar(){
+  if(HS.iniciada) return;
+  HS.iniciada = true;
+  var c = typeof window!=="undefined" ? window.claude : null;
+  if(!c || typeof c.use!=="function") return;
+  c.use("db").then(function(db){
+    if(!db) return;
+    HS.db = db;
+    db.collection("historial").onSnapshot(function(snap){
+      var l = []; (snap && snap.docs || []).forEach(function(d){ var h = hsValido(d.id, d.data()); if(h) l.push(h); });
+      HS.docs = l; HS.listo = true; hsPintar();
+    }, function(){});
+  }, function(){});
+}
+function hsAnotar(modulo, nombres){
+  var lista = (nombres || []).map(function(n){ return cbTexto(n, 200); }).filter(Boolean);
+  if(!lista.length || !HS_MODULOS[modulo]) return Promise.resolve(false);
+  hsIniciar();
+  var ts = Date.now(), doc = { modulo:modulo, mes:hsMes(ts), nombres:lista.slice(0, 500), de:cbTexto(leerPrefs().conciliacionDe, 60), ts:ts };
+  var go = function(db){ return db ? db.doc("historial/"+modulo+"-"+cbId()).set(doc).then(function(){ return true; }, function(){ return false; }) : false; };
+  if(HS.db) return go(HS.db);
+  var c = typeof window!=="undefined" ? window.claude : null;
+  return (c && typeof c.use==="function") ? c.use("db").then(go, function(){ return false; }) : Promise.resolve(false);
+}
+// Por mes, del más reciente al más viejo; dentro del mes, cada descarga con su fecha y sus nombres.
+function hsAgrupar(docs, modulo){
+  var g = {};
+  docs.filter(function(h){ return h.modulo===modulo; }).forEach(function(h){ (g[h.mes] = g[h.mes] || []).push(h); });
+  return Object.keys(g).sort().reverse().map(function(mes){ return { mes:mes, bajadas:g[mes].sort(function(a, b){ return b.ts-a.ts; }) }; });
+}
+function hsHtml(modulo){
+  var grupos = hsAgrupar(HS.docs, modulo);
+  var total = grupos.reduce(function(s, g){ return s + g.bajadas.reduce(function(t, b){ return t + b.nombres.length; }, 0); }, 0);
+  return '<details class="stage hs-box"><summary style="cursor:pointer;list-style:none"><h3 style="display:inline-flex;margin:0"><span class="tag">HISTORIAL</span> Historial de descargas</h3> <span class="cg-note">· '+(HS.listo ? total+' archivo'+(total===1?'':'s')+' bajado'+(total===1?'':'s') : 'cargando…')+'</span></summary>' +
+    '<p class="desc">Solo el nombre de lo que se bajó, por mes, como referencia: el archivo no se guarda.</p>' +
+    (grupos.length ? grupos.map(function(g){
+      return '<div style="border-top:1px solid var(--line);padding:10px 0"><b>'+esc(cbMesTexto(g.mes) || g.mes)+'</b>' +
+        g.bajadas.map(function(b){
+          var d = new Date(b.ts), f = d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3)+" "+("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2);
+          return '<div class="cg-note" style="margin-top:6px">'+esc(f)+(b.de ? ' · '+esc(b.de) : '')+'</div><ul style="margin:4px 0 0 18px">' +
+            b.nombres.map(function(n){ return '<li>'+esc(n)+'</li>'; }).join("") + '</ul>';
+        }).join("") + '</div>';
+    }).join("") : '<div class="empty-skip">Todavía no se bajó nada desde este módulo.</div>') + '</details>';
+}
+// Va en su propio contenedor, debajo de la vista: así no hay que tocar cada pantalla y sobrevive a sus redibujos.
+function hsPintar(){
+  if(typeof document==="undefined" || !app || !app.parentNode) return;
+  var box = document.getElementById("hsBox");
+  if(!box || !box.parentNode){ box = document.createElement("div"); box.id = "hsBox"; box.className = "app"; box.style.paddingTop = "0"; box.style.marginTop = "-46px"; app.parentNode.insertBefore(box, app.nextSibling); }
+  if(!HS_MODULOS[STATE.view] || STATE.view==="archivo"){ box.innerHTML = ""; return; }
+  hsIniciar();
+  var abierto = box.querySelector && box.querySelector("details[open]");
+  box.innerHTML = hsHtml(STATE.view);
+  if(abierto){ var d = box.querySelector("details"); if(d) d.open = true; }
+}
+function render(){ renderVista(); hsPintar(); }
+function renderVista(){
   if(STATE.view==="menu") return renderMenu();
   if(STATE.view==="modulo1") return renderModulo1();
   if(STATE.view==="modulo2") return renderModulo2();
@@ -12587,7 +12676,7 @@ function renderMenu(){
       tagText:"PDF", action:"Abrir"},
     // Diba (1-dic-2026): reemplaza al «Conciliador de auxiliares». El equipo manda los archivos del mes y
     // quien concilia los carga en el Conciliador Caja y Banco con un clic.
-    {id:"modulo3", nombre:"Conciliación bancaria",
+    {id:"modulo3", nombre:"Estados de cta bancarios",
       desc:"Buzón del equipo: cada quien manda los estados de cuenta del mes de su empresa y se cargan en el conciliador con un clic.",
       enabled:true, icon:"📥", iconBg:"var(--accent-green-bg)", tag:TAG_CONCILIATORIO,
       tagText:"estados de cuenta", action:"Abrir"},
