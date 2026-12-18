@@ -50,7 +50,7 @@ Verifica su propia lectura contra los totales que el navegador declara al pie (`
 
 Cada módulo sigue la misma plantilla: N espacios de carga de Excel (identificados con nombre/patrón esperado + estado "Sin subir"/"Subido: [nombre]"), detección automática de columnas por nombre de encabezado (tolerante a acentos/mayúsculas, soporta encabezados en 1 o 2 filas), lógica de comparación propia del módulo, y un checklist de hallazgos agrupado por paso/etapa, exportable a Excel (columnas: paso, fecha, banco/cuenta, hallazgo, fuente, corregido).
 
-**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulo 1, Préstamos bancarios —en lugar del 2 desde el 12-dic-2026— y el buzón bancario 3, que en el menú se llama «Estados de cta bancarios» desde el 18-dic-2026), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) 4 Facturas (Facturas de compra, desde el 11-dic-2026) y 5 RRHH (Planillas y Liquidaciones, desde el 18-dic-2026). Un módulo nuevo se suma en `mods` y en su bloque.
+**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Bancos (antes «Conciliaciones», renombrado por Diba el 18-dic-2026: Préstamos bancarios —en lugar del 2 desde el 12-dic-2026— y el buzón bancario 3, que en el menú se llama «Estados de cta bancarios» desde el 18-dic-2026; el módulo 1 salió del menú el mismo día), 2 Pagos (4, 5 y el registro 7), 3 Proveedores (6, sus estados de cuenta; antes «Estados de cuenta», renombrado por Diba el 18-dic-2026) 4 Facturas (Facturas de compra, desde el 11-dic-2026) y 5 RRHH (Planillas y Liquidaciones, desde el 18-dic-2026). Un módulo nuevo se suma en `mods` y en su bloque.
 
 Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pendientes (1), multi-etapa (varios, con pasos encadenados).
 
@@ -58,7 +58,7 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 
 | # | Nombre | Estado |
 |---|--------|--------|
-| 1 | Conciliador Caja y Banco | Construido — ver PRD específico abajo |
+| 1 | Conciliador Caja y Banco | Fuera del menú desde el 18-dic-2026 (Diba: «el conciliador de caja y banco elimínalo»). El código sigue, sin acceso; el módulo 3 ya no ofrece «Cargar todos en el conciliador» y sus estados solo bajan a la PC. Ver PRD abajo |
 | 2 | Retenciones a empleados | Fuera del menú desde el 12-dic-2026 (Diba): su lugar lo ocupa «Préstamos bancarios». El código sigue, sin acceso |
 | — | Préstamos bancarios | Construido (12-dic-2026) — los desgloses de préstamos de cada empresa con los bancos. Ver abajo |
 | 3 | Estados de cta bancarios (antes «Conciliación bancaria», renombrado por Diba el 18-dic-2026) | Construido (1-dic-2026) — buzón donde el equipo manda los archivos del mes y quien concilia los carga en el Módulo 1. Reemplaza al «Conciliador de auxiliares». Ver abajo |

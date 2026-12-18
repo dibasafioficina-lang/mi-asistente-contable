@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.18e";
+var APP_VERSION = "2026.12.18f";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -11165,7 +11165,7 @@ function renderModulo3(){
   }).join("");
   var envio =
     '<div class="stage"><h3><span class="tag">ENVIAR</span> Mandar un archivo del mes</h3>' +
-    '<p class="desc">Subí el estado de cuenta (o el archivo que te pidan) tal como lo bajaste del banco o del sistema. Se revisa que sea el archivo correcto antes de mandarlo, y queda a la vista de quien concilia. El PDF de la banca en línea también se puede mandar por WhatsApp: entra solo y baja a la PC, pero para conciliar hace falta el Excel.</p>' +
+    '<p class="desc">Subí el estado de cuenta (o el archivo que te pidan) tal como lo bajaste del banco o del sistema. Se revisa que sea el archivo correcto antes de mandarlo y queda a la vista del equipo hasta que se baja a la PC. También se puede mandar por WhatsApp: entra solo.</p>' +
     (m.error ? '<div class="pp-error">'+esc(m.error)+'</div>' : '') +
     (m.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(m.ok)+'</div>' : '') +
     '<div class="pp-filtros">' +
@@ -11185,13 +11185,13 @@ function renderModulo3(){
     '</div></div>';
   var grupos = cbAgrupar(B.envios.filter(function(e){ return !CB_DE_OTRO_MODULO[e.casilla]; }));
   var recibidos =
-    '<div class="stage"><h3><span class="tag">RECIBIDOS</span> Archivos para conciliar</h3>' +
+    '<div class="stage"><h3><span class="tag">RECIBIDOS</span> Estados de cuenta recibidos</h3>' +
     (grupos.length ? '' : '<div class="empty-skip">Todavía no llegó nada.</div>') +
     grupos.map(function(g, gi){
       return '<div class="cb-grupo" style="border-top:1px solid var(--line);padding:12px 0">' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">' +
           '<b>'+esc(g.empresa)+' · '+esc(cbMesTexto(g.mes))+'</b>' +
-          (g.envios.some(function(e){ return !CB_SOLO_CARPETA[e.casilla]; }) ? '<button class="btn-export cb-cargar-todo" data-g="'+gi+'"'+(m.cargando?' disabled':'')+'>Cargar todos en el conciliador</button>' : '<span class="cg-note">PDF de la banca: se descargan o bajan a la PC, no van al conciliador</span>') +
+          '<span class="cg-note">Se descargan o bajan a la PC</span>' +
         '</div>' +
         '<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:8px"><tbody>' +
         g.envios.map(function(e){
@@ -12712,7 +12712,7 @@ function renderMenu(){
     // Diba (1-dic-2026): reemplaza al «Conciliador de auxiliares». El equipo manda los archivos del mes y
     // quien concilia los carga en el Conciliador Caja y Banco con un clic.
     {id:"modulo3", nombre:"Estados de cta bancarios",
-      desc:"Buzón del equipo: cada quien manda los estados de cuenta del mes de su empresa y se cargan en el conciliador con un clic.",
+      desc:"Buzón del equipo: cada quien manda los estados de cuenta del mes de su empresa, en Excel o PDF, y bajan a la PC en la carpeta «Estados bancarios».",
       enabled:true, icon:"📥", iconBg:"var(--accent-green-bg)", tag:TAG_CONCILIATORIO,
       tagText:"estados de cuenta", action:"Abrir"},
     {id:"modulo4", nombre:"Plantilla de pagos STG",
@@ -12753,7 +12753,7 @@ function renderMenu(){
       enabled:true, icon:"📄", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
       tagText:"PDF", action:"Abrir"}
   ];
-  // El menú en bloques (Diba, 2-dic-2026): Conciliaciones, Pagos, Estados de cuenta y Facturas (vacío por ahora).
+  // El menú en bloques (Diba, 2-dic-2026): Bancos (antes Conciliaciones), Pagos, Estados de cuenta y Facturas (vacío por ahora).
   var porId = {}; mods.forEach(function(m){ porId[m.id] = m; });
   MENU_BLOQUES.forEach(function(b, i){
     var sec = document.createElement("div");
@@ -12768,9 +12768,11 @@ function renderMenu(){
   });
 }
 var MENU_BLOQUES = [
-  { titulo:"Conciliaciones", modulos:["modulo1", "prestamos", "modulo3"] },
+  // Diba (18-dic-2026): el bloque 1 se llama «Bancos» y el Conciliador Caja y Banco (módulo 1) sale del menú.
+  // Su código sigue, sin acceso, como el módulo 2.
+  { titulo:"Bancos", modulos:["prestamos", "modulo3"] },
   { titulo:"Pagos", modulos:["modulo4", "modulo5", "modulo7"] },
-  { titulo:"Estados de cuenta", modulos:["modulo6"] },
+  { titulo:"Proveedores", modulos:["modulo6"] },   // antes «Estados de cuenta» (Diba, 18-dic-2026)
   { titulo:"Facturas", modulos:["compras"] },
   { titulo:"RRHH", modulos:["planillas", "liquidaciones"] }     // Diba, 18-dic-2026
 ];

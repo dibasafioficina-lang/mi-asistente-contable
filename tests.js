@@ -7924,7 +7924,7 @@ test("estados de proveedores: el ZIP va por proveedor y se abre bien", () => {
 });
 test("menú: los estados de proveedores en su bloque y el buzón bancario en Conciliaciones", () => {
   eq(MENU_BLOQUES.map(b => b.titulo + ":" + b.modulos.join(",")).join(" | "),
-    "Conciliaciones:modulo1,prestamos,modulo3 | Pagos:modulo4,modulo5,modulo7 | Estados de cuenta:modulo6 | Facturas:compras | RRHH:planillas,liquidaciones");
+    "Bancos:prestamos,modulo3 | Pagos:modulo4,modulo5,modulo7 | Proveedores:modulo6 | Facturas:compras | RRHH:planillas,liquidaciones");
 });
 
 test("registro de plantilla de pagos: una carpeta con ese nombre y una subcarpeta por empresa", () => {
