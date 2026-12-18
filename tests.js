@@ -6533,6 +6533,11 @@ test("la razón social de la factura lleva a la empresa de la plantilla, aunque 
   eq(ppEmpresaDeTexto("Natural Productos Agrícolas", E).empresa, "NATURAL");
   eq(ppEmpresaDeTexto("Sufechi Bordados", E).empresa, "SUFECHI BORDADOS", "las letras dobles no rompen lo demás");
   eq(ppEmpresaDeTexto("Comercial La Estrella", E).empresa, null);
+  // Cable & Wireless, 18-dic-2026: «SHOPPINGCENTER BULIDING, S.A MAESTRA 6 (CUENTA …)» bajaba a una carpeta con el texto entero.
+  eq(ppEmpresaDeTexto("SHOPPINGCENTER BULIDING, S.A MAESTRA 6 (CUENTA 33-000000-0600-8)", E).empresa, "SHOPPING", "junto y con errata");
+  eq(ppEmpresaDeTexto("Shopping Center Buliding S.A.", E).empresa, "SHOPPING");
+  eq(ppEmpresaDeTexto("SHOPPING CENTER BOUTI, S.A", E.concat(["BOUTI"])).empresa, "BOUTI", "la razón social de Bouti nombra también a SHOPPING");
+  eq(ppEmpresaDeTexto("Shopping Center Building", E.concat(["BOUTI"])).empresa, "SHOPPING");
   eq(/BLVD \(BLVD QUINTA AVENIDA\)/.test(ppPromptFactura(E)), true, "el modelo recibe la razón social");
 });
 test("sin empresa reconocida no se propone beneficiario: los candidatos dependen de la empresa", () => {

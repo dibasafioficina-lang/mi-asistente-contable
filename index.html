@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.18c";
+var APP_VERSION = "2026.12.18d";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -9179,7 +9179,11 @@ function ppNormalizarLectura(o){
    encabezado de la plantilla (o lo contiene pero conviene que sea explícito). Lo dio Diba, 16-nov-2026.
    La clave es el encabezado de la plantilla, tal cual. */
 var PP_RAZONES = {
-  "SHOPPING": ["SHOPPING CENTER BUILDING"],
+  // «SHOPPINGCENTER BULIDING, S.A MAESTRA 6» (Cable & Wireless, 18-dic-2026): junto y con la errata; sin esto
+  // no nombraba a ninguna y bajaba a una carpeta con el texto entero del destinatario.
+  "SHOPPING": ["SHOPPING CENTER BUILDING", "SHOPPINGCENTER BUILDING", "SHOPPINGCENTER BULIDING", "SHOPPING CENTER BULIDING"],
+  // «SHOPPING CENTER BOUTI, S.A»: nombra a SHOPPING y a BOUTI; la razón social completa la desempata a favor de BOUTI.
+  "BOUTI": ["SHOPPING CENTER BOUTI"],
   "GANADERA": ["GANADERA SANTA RHITA", "SANTA RHITA"],
   "BLVD": ["BLVD QUINTA AVENIDA", "BOULEVARD QUINTA AVENIDA", "QUINTA AVENIDA"],
   "NATURAL": ["NATURAL PRODUCTOS AGRICOLAS"],
