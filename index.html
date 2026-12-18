@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.18b";
+var APP_VERSION = "2026.12.18c";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -12550,7 +12550,11 @@ function mdBind(){
    referencia». Lo bajado y terminado sale de la base (arcLimpiar), así que esto es lo único que queda: el nombre,
    cuándo y quién, sin el archivo. Un documento por descarga en `historial/<id>` {modulo, mes, nombres, de, ts}; se
    anota después de que la descarga se entregó (guardarArchivo). Se ve al pie de cada módulo, plegado, por mes. */
-var HS = { db:null, iniciada:false, docs:[], listo:false };
+var HS = { db:null, iniciada:false, docs:[], listo:false, borrando:{} };
+// Diba (18-dic-2026): «que se borre después de 30 días». En la base de la página vive 30 días; el respaldo de
+// Supabase lo guarda antes (corre a diario) y al borrarse lo marca borrado, no lo pierde.
+var HS_DIAS = 30;
+function hsVencido(h, ahora){ return !h.ts || (ahora - h.ts) > HS_DIAS*86400000; }
 var HS_MODULOS = { modulo1:1, modulo3:1, modulo4:1, modulo5:1, modulo6:1, modulo7:1, compras:1, prestamos:1, planillas:1, liquidaciones:1, archivo:1 };
 var HS_CARPETA_MODULO = { "PLANILLAS":"planillas", "FACTURAS":"modulo4", "FACTURAS DE COMPRA":"compras", "REGISTRO DE PLANTILLA DE PAGOS":"modulo7",
   "ESTADOS DE CUENTA":"modulo6", "ESTADOS BANCARIOS":"modulo3", "PRESTAMOS":"prestamos", "LIQUIDACIONES":"liquidaciones" };
@@ -12571,7 +12575,13 @@ function hsIniciar(){
     if(!db) return;
     HS.db = db;
     db.collection("historial").onSnapshot(function(snap){
-      var l = []; (snap && snap.docs || []).forEach(function(d){ var h = hsValido(d.id, d.data()); if(h) l.push(h); });
+      var l = [], ahora = Date.now();
+      (snap && snap.docs || []).forEach(function(d){
+        var h = hsValido(d.id, d.data());
+        if(h && !hsVencido(h, ahora)){ l.push(h); return; }
+        // La primera pestaña que ve uno vencido (o inválido) lo borra; las demás solo lo esconden.
+        if(!HS.borrando[d.id]){ HS.borrando[d.id] = 1; try{ db.doc("historial/"+d.id).delete().then(function(){}, function(){}); }catch(e){} }
+      });
       HS.docs = l; HS.listo = true; hsPintar();
     }, function(){});
   }, function(){});
@@ -12596,7 +12606,7 @@ function hsHtml(modulo){
   var grupos = hsAgrupar(HS.docs, modulo);
   var total = grupos.reduce(function(s, g){ return s + g.bajadas.reduce(function(t, b){ return t + b.nombres.length; }, 0); }, 0);
   return '<details class="stage hs-box"><summary style="cursor:pointer;list-style:none"><h3 style="display:inline-flex;margin:0"><span class="tag">HISTORIAL</span> Historial de descargas</h3> <span class="cg-note">· '+(HS.listo ? total+' archivo'+(total===1?'':'s')+' bajado'+(total===1?'':'s') : 'cargando…')+'</span></summary>' +
-    '<p class="desc">Solo el nombre de lo que se bajó, por mes, como referencia: el archivo no se guarda.</p>' +
+    '<p class="desc">Solo el nombre de lo que se bajó, por mes, como referencia: el archivo no se guarda. Cada anotación se borra de acá a los '+HS_DIAS+' días; la copia queda en el respaldo.</p>' +
     (grupos.length ? grupos.map(function(g){
       return '<div style="border-top:1px solid var(--line);padding:10px 0"><b>'+esc(cbMesTexto(g.mes) || g.mes)+'</b>' +
         g.bajadas.map(function(b){

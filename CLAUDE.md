@@ -156,7 +156,8 @@ Pedido de Diba (18-dic-2026): «en cada módulo debe quedar el historial de cada
 - Lo anota `guardarArchivo` **después** de que la descarga se entregó (la rechazada no se anota). Sin el 4º argumento anota el nombre del archivo en el módulo de la vista actual; con un arreglo, esos nombres (lo que va dentro de un ZIP: módulos 6 y 7); con `{modulo:[…]}`, cada módulo lo suyo — el ZIP de «Bajar a la PC» reparte por `HS_CARPETA_MODULO` (PLANILLAS → planillas, FACTURAS → módulo 4, ESTADOS BANCARIOS → módulo 3, etc.).
 - Se ve al pie de cada módulo, plegado y por mes (`hsHtml`), en un contenedor propio debajo de `#app` (`hsPintar`, llamado desde `render`): así no hay que tocar cada pantalla y sobrevive a sus redibujos.
 - Empieza el 18-dic-2026: lo bajado antes no tiene nombre guardado (`bajados` solo guarda la clave).
-- `historial` **no** está en el respaldo de Supabase todavía: hay que sumarlo en los dos lados (el `check` de `respaldo.docs` y el paso 7 de la tarea) si se quiere.
+- **Vive 30 días en la página** (Diba, 18-dic-2026: «suma el historial al respaldo de Supabase y que se borre después de 30 días»): `HS_DIAS`; la primera pestaña que ve uno vencido lo borra (`hsVencido`), igual que las fichas de `pagadas` a los 12 meses.
+- **Entra al respaldo de Supabase** desde el 18-dic-2026: migración `respaldo_coleccion_historial` (el `check` de `respaldo.docs`) y paso 7 de las instrucciones **v12**. Como el respaldo corre a diario, cada anotación se copia antes de los 30 días y al borrarse de la página queda en Supabase marcada como borrada.
 
 ### RRHH: Planillas y Liquidaciones
 
@@ -404,6 +405,7 @@ Proyecto `mi-asistente-contable` (`viovliwwckbhluqcdnhi`, us-east-1). Esquema `r
 - `respaldo.docs` (la última versión de cada documento de la base de la página), `respaldo.historial` (cada versión que cambió) y `respaldo.corridas`.
 - `respaldo.guardar(coleccion, doc_id, version, actualizado, datos)` devuelve `igual`/`nuevo`/`cambiado`; `respaldo.marcar_borrado(coleccion, doc_id)` marca lo que desapareció sin borrarlo.
 - Carga inicial el 26-nov-2026: 22 plantillas, 192 pagadas, el cursor de WhatsApp. La diaria la hace la tarea programada (paso 7 de sus instrucciones), la primera corrida desde las 17:00 que no encuentre respaldo de ese día. Necesita el conector de Supabase en la tarea.
+- `historial` entra al respaldo desde el 18-dic-2026 (migración `respaldo_coleccion_historial`, instrucciones v12).
 - Las colecciones del módulo 5 (`retenciones`, `retgen`, `internas`, `planillas`) entran al respaldo desde el 30-nov-2026: están en el `check` de `respaldo.docs` (migración `respaldo_colecciones_retenciones`) y en el paso 7 de la tarea. **Una colección nueva en la base de la página hay que sumarla en los dos lados**, o el respaldo la salta sin avisar.
 - La tarea tiene los conectores de LetsBot **y** Supabase desde el 30-nov-2026; sin el de Supabase el paso 7 se salta y lo dice en el resumen («SIN CONECTOR SUPABASE»).
 

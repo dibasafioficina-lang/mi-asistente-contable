@@ -6715,6 +6715,25 @@ test("historial de descargas: cada carpeta de «Bajar a la PC» tiene su módulo
   eq(/>c</.test(h), false, "lo de otro módulo no se mezcla");
   HS.docs = []; HS.listo = false;
 });
+testAsync("historial de descargas: lo de más de 30 días se borra de la base y no se muestra", async () => {
+  // Diba (18-dic-2026): «suma el historial al respaldo de Supabase y que se borre después de 30 días».
+  const ahora = Date.now(), dia = 86400000, borrados = [];
+  let alLlegar = null;
+  const db = { doc: r => ({ delete: () => { borrados.push(r); return Promise.resolve(); }, set: () => Promise.resolve() }),
+               collection: () => ({ onSnapshot(fn){ alLlegar = fn; } }) };
+  global.claude = { use: n => Promise.resolve(n === "db" ? db : null) };
+  HS.iniciada = false; HS.db = null; HS.borrando = {};
+  hsIniciar(); await ppTic();
+  const snap = docs => ({ docs: docs.map(([id, d]) => ({ id, data: () => d })) });
+  const s = snap([["nuevo", { modulo:"compras", mes:"2026-12", nombres:["a"], ts: ahora - 29*dia }],
+                  ["viejo", { modulo:"compras", mes:"2026-11", nombres:["b"], ts: ahora - 31*dia }],
+                  ["malo", { modulo:"x", mes:"2026-11", nombres:["c"], ts: ahora }]]);
+  alLlegar(s); alLlegar(s);
+  eq(HS.docs.map(h => h.id).join(), "nuevo");
+  eq(borrados.sort().join(), "historial/malo,historial/viejo", "se borra una sola vez aunque llegue dos veces");
+  eq(hsVencido({ ts: ahora - 30*dia + 1000 }, ahora), false); eq(hsVencido({ ts: 0 }, ahora), true);
+  delete global.claude; HS.iniciada = false; HS.db = null; HS.docs = []; HS.listo = false; HS.borrando = {};
+});
 testAsync("historial de descargas: se anota solo si la descarga se entregó, con los nombres de adentro del ZIP", async () => {
   const esc = [];
   const db = { doc: r => ({ set: d => { esc.push([r, d]); return Promise.resolve(); } }), collection: () => ({ onSnapshot(){} }) };
