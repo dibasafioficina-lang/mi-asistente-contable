@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.17a";
+var APP_VERSION = "2026.12.18a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -9799,7 +9799,7 @@ function rbAnotarGenerada(id, reg){
   return Promise.resolve();
 }
 function rbAlCambiarBase(){
-  if(STATE.view!=="modulo5") return;
+  if(STATE.view!=="modulo5" && STATE.view!=="planillas") return;
   if(ppEnEdicion()){
     RB_BASE.redibujoPendiente = true;
     if(!RB_BASE.escuchaFoco && typeof document.addEventListener==="function"){
@@ -10648,7 +10648,7 @@ function rpBind(){
 /* ---- Pantalla ---- */
 function rbRedibujar(){
   var y = (typeof window!=="undefined" && typeof window.scrollY==="number") ? window.scrollY : null;
-  renderModulo5();
+  if(STATE.view==="planillas") renderPlanillas(); else renderModulo5();
   if(y!==null && typeof window.scrollTo==="function") window.scrollTo(0, y);
 }
 function rbAtr(s){ return esc(String(s===null||s===undefined?"":s)).replace(/"/g,"&quot;"); }
@@ -10770,6 +10770,25 @@ function rbImportar(texto){
   if(s.nuevas) rbGuardarFilas();
   return STATE.mod5.importe;
 }
+/* ---- RRHH / Planillas (Diba, 18-dic-2026) ----
+   Las tarjetas de planilla (rpPlanillasHtml/rpBind) salen del módulo 5 a su propio módulo del bloque RRHH. La
+   lógica es la misma y sigue usando la base del módulo 5 (plantilla general, empresas internas, colaboradores). */
+function renderPlanillas(){
+  var B = RB_BASE;
+  rbIniciarBase();
+  var crumb = '<div class="crumb"><button id="backBtnPl">← Menú</button><span>/</span><span>RRHH</span><span>/</span><span>Planillas</span></div>';
+  if(!rbBaseLista()){
+    app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">PLANILLAS</span> Conectando con la base compartida…</h3>' +
+      '<p class="desc">'+(B.error ? esc(B.error) : 'Un momento: se están trayendo las planillas y las plantillas que comparte el equipo.')+'</p></div>';
+    document.getElementById("backBtnPl").onclick = function(){ STATE.view="menu"; render(); };
+    return;
+  }
+  app.innerHTML = headerHtml() + crumb + (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') + rpPlanillasHtml() +
+    '<div class="cg-note" style="margin:8px 0 24px">Las cuentas salen de la plantilla general de retenciones, la de empresas internas y la de colaboradores, que se editan en <a href="#" id="plIrM5">Plantilla de pagos Banistmo</a>.</div>';
+  document.getElementById("backBtnPl").onclick = function(){ STATE.view="menu"; render(); };
+  var ir = document.getElementById("plIrM5"); if(ir) ir.onclick = function(ev){ ev.preventDefault(); STATE.view = "modulo5"; render(); };
+  rpBind();
+}
 function renderModulo5(){
   var m = STATE.mod5, B = RB_BASE;
   rbIniciarBase();
@@ -10784,11 +10803,12 @@ function renderModulo5(){
   app.innerHTML = headerHtml() + crumb +
     (m.sinGuardar ? '<div class="pp-error">Este navegador no dejó guardar la plantilla. Lo que ves se pierde al cerrar la pestaña: descargala como .csv.</div>' : '') +
     (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') +
-    rpPlanillasHtml() +
+    '<div class="stage"><h3><span class="tag">PLANILLAS</span> Las planillas están en RRHH</h3><p class="desc">Desde el 18-dic-2026 las planillas y el décimo se trabajan en su propio módulo. Acá queda la plantilla de retenciones.</p><div class="pp-acciones"><button class="btn-run" id="rbIrPlanillas">Abrir Planillas</button></div></div>' +
     rbGenerarHtml(filas, controles) +
     '<div class="stage"><h3><span class="tag">PROVEEDORES</span> Pagos a proveedores por Banistmo</h3><div class="empty-skip">En preparación. Por ahora los pagos a proveedores se arman en la Plantilla de pagos STG.</div></div>' +
     rbPlantillaHtml(filas, controles);
   document.getElementById("backBtn5").onclick = function(){ STATE.view="menu"; render(); };
+  var irP = document.getElementById("rbIrPlanillas"); if(irP) irP.onclick = function(){ STATE.view = "planillas"; render(); };
   var mh = document.getElementById("rbMadreHead");
   if(mh){
     var alternar = function(){ m.madreAbierta = !(m.madreAbierta || !filas.length); rbRedibujar(); };
@@ -10872,7 +10892,6 @@ function renderModulo5(){
   });
   var ag = document.getElementById("rbAgregar");
   if(ag) ag.onclick = function(){ rbAgregar(); rbRedibujar(); };
-  rpBind();
 }
 
 /* ---- Módulo 3 — Conciliación bancaria: el buzón de archivos del mes ----
@@ -10895,14 +10914,18 @@ var CB_CASILLAS = ["estBanistmo","estStg","estBancoGeneral"]
   .concat(CUENTAS_EXTRA.map(function(c){ return c.keyEst; }))
   .concat(["retVisa","diarioCaja","reporte","diarioBanistmo","diarioStg","diarioBancoGeneral"])
   .concat(CUENTAS_EXTRA.map(function(c){ return c.keyDiario; }))
-  .concat(["transitoPrevio", "estPdf", "prestPdf"]);
+  .concat(["transitoPrevio", "estPdf", "prestPdf", "liqPdf"]);
 /* «estPdf» (Diba, 4-dic-2026): el estado de cuenta impreso en PDF desde la banca en línea («Resumen de su
    Cuenta» de St. Georges). Llega por WhatsApp —la tarea lo guarda acá, en el buzón— o se sube a mano. NO va al
    conciliador (el Módulo 1 lee Excel): se ve en Recibidos, se descarga y baja a la PC en ESTADOS BANCARIOS. */
 /* «prestPdf» (Diba, 12-dic-2026): el desglose de un préstamo del banco (la «Consulta Histórica a Transacciones de
    Contratos», o el detalle de un préstamo de St. Georges), escaneado en PDF. Tampoco va al conciliador: baja a
    la PC en su propia carpeta, PRESTAMOS/<EMPRESA>/. */
-var CB_SOLO_CARPETA = { estPdf:"Estado de cuenta en PDF", prestPdf:"Desglose de préstamo" };
+/* «liqPdf» (Diba, 18-dic-2026): la liquidación laboral de un trabajador («LIQUIDACION LABORAL», en PDF). Va al
+   bloque RRHH, módulo «Liquidaciones», y baja a la PC en LIQUIDACIONES/<EMPRESA>/. */
+var CB_SOLO_CARPETA = { estPdf:"Estado de cuenta en PDF", prestPdf:"Desglose de préstamo", liqPdf:"Liquidación laboral" };
+// Las casillas que tienen su propio módulo y no se ven ni se ofrecen en el buzón bancario.
+var CB_DE_OTRO_MODULO = { prestPdf:1, liqPdf:1 };
 function cbEsPdf(u8){ return !!(u8 && u8.length>4 && u8[0]===0x25 && u8[1]===0x50 && u8[2]===0x44 && u8[3]===0x46); }
 function cbNombreCasilla(k){ return CB_SOLO_CARPETA[k] || String(FILE_LABELS[k]||k).replace(/\s*\(Paso \d\)\s*$/, ""); }
 function cbTexto(s, max){ return String(s===null||s===undefined?"":s).replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max||80); }
@@ -11014,7 +11037,7 @@ function cbIniciarBase(){
     cbRedibujar();
   }, function(){ B.estado = "local"; cbRedibujar(); });
 }
-function cbRedibujar(){ if(STATE.view==="modulo3") renderModulo3(); else if(STATE.view==="prestamos") renderPrestamos(); }
+function cbRedibujar(){ if(STATE.view==="modulo3") renderModulo3(); else if(STATE.view==="prestamos") renderPrestamos(); else if(STATE.view==="liquidaciones") renderLiquidaciones(); }
 function cbId(){
   var r = ""; for(var i=0;i<10;i++) r += "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random()*36)];
   return Date.now().toString(36)+"-"+r;
@@ -11119,7 +11142,7 @@ function renderModulo3(){
     return;
   }
   var empresas = {}; B.envios.forEach(function(e){ empresas[e.empresa] = 1; });
-  var opts = '<option value="">— Qué archivo es —</option>' + CB_CASILLAS.filter(function(k){ return k!=="prestPdf"; }).map(function(k){
+  var opts = '<option value="">— Qué archivo es —</option>' + CB_CASILLAS.filter(function(k){ return !CB_DE_OTRO_MODULO[k]; }).map(function(k){
     return '<option value="'+k+'"'+(f.casilla===k?' selected':'')+'>'+esc(cbNombreCasilla(k))+'</option>';
   }).join("");
   var envio =
@@ -11142,7 +11165,7 @@ function renderModulo3(){
       '<input class="cg-inp" id="cbNota" placeholder="Nota (opcional): número de cuenta, aclaraciones…" value="'+esc(f.nota)+'">' +
       '<button class="btn-run" id="cbEnviar"'+(m.enviando||!f.archivo?' disabled':'')+'>'+(m.enviando?'Enviando…':'Enviar')+'</button>' +
     '</div></div>';
-  var grupos = cbAgrupar(B.envios.filter(function(e){ return e.casilla!=="prestPdf"; }));
+  var grupos = cbAgrupar(B.envios.filter(function(e){ return !CB_DE_OTRO_MODULO[e.casilla]; }));
   var recibidos =
     '<div class="stage"><h3><span class="tag">RECIBIDOS</span> Archivos para conciliar</h3>' +
     (grupos.length ? '' : '<div class="empty-skip">Todavía no llegó nada.</div>') +
@@ -11214,79 +11237,90 @@ function renderModulo3(){
    casi siempre escaneados en PDF. Viajan por el mismo buzón que los estados bancarios (`envios`, casilla
    `prestPdf`): llegan por WhatsApp (paso b3 de la tarea) o se suben acá, se ven por empresa y bajan a la PC en
    PRESTAMOS/<EMPRESA>/. No van al conciliador. */
-function prAgrupar(envios){
-  var g = {};
-  envios.filter(function(e){ return e.casilla==="prestPdf"; }).forEach(function(e){ (g[e.empresa] = g[e.empresa] || { empresa:e.empresa, docs:[] }).docs.push(e); });
+function prAgrupar(envios, casilla){
+  var g = {}, k = casilla || "prestPdf";
+  envios.filter(function(e){ return e.casilla===k; }).forEach(function(e){ (g[e.empresa] = g[e.empresa] || { empresa:e.empresa, docs:[] }).docs.push(e); });
   return Object.keys(g).sort().map(function(k){ g[k].docs.sort(function(a, b){ return b.ts-a.ts; }); return g[k]; });
 }
-function renderPrestamos(){
-  var m = STATE.prest = STATE.prest || { empresa:"", nota:"", archivo:"", bytes:null, error:"", ok:"", enviando:false }, B = CB_BASE;
+/* Liquidaciones laborales (Diba, 18-dic-2026, bloque 5 RRHH): la misma pantalla que los préstamos, con su casilla
+   (`liqPdf`) y su carpeta (LIQUIDACIONES/<EMPRESA>/). Llegan por WhatsApp (paso b4 de la tarea) o se suben acá. */
+var BZ_PRESTAMOS = { view:"prestamos", casilla:"prestPdf", estado:"prest", tag:"PRÉSTAMOS", titulo:"Préstamos bancarios", pre:"pr",
+  desc:"Los desgloses de los préstamos de cada empresa con los bancos. Llegan solos cuando se mandan al WhatsApp de la oficina, o se suben acá en PDF. Bajan a la PC con «Bajar a la PC», en la carpeta «PRESTAMOS», una por empresa.",
+  subir:"Subir un desglose (PDF)", notaPh:"Banco y número de préstamo", uno:"desglose", varios:"desgloses", base:"Los desgloses" };
+var BZ_LIQUIDACIONES = { view:"liquidaciones", casilla:"liqPdf", estado:"liq", tag:"LIQUIDACIONES", titulo:"Liquidaciones", pre:"lq", crumb:"RRHH",
+  desc:"Las liquidaciones laborales de cada empresa. Llegan solas cuando se mandan al WhatsApp de la oficina, o se suben acá en PDF. Bajan a la PC con «Bajar a la PC», en la carpeta «LIQUIDACIONES», una por empresa.",
+  subir:"Subir una liquidación (PDF)", notaPh:"Trabajador", uno:"liquidación", varios:"liquidaciones", base:"Las liquidaciones" };
+function renderPrestamos(){ return renderBuzonPdf(BZ_PRESTAMOS); }
+function renderLiquidaciones(){ return renderBuzonPdf(BZ_LIQUIDACIONES); }
+function renderBuzonPdf(cfg){
+  var m = STATE[cfg.estado] = STATE[cfg.estado] || { empresa:"", nota:"", archivo:"", bytes:null, error:"", ok:"", enviando:false }, B = CB_BASE, P = cfg.pre;
+  var redibujar = function(){ renderBuzonPdf(cfg); };
   if(!m.de) m.de = cbTexto(leerPrefs().conciliacionDe, 60);
   cbIniciarBase();
-  var crumb = '<div class="crumb"><button id="backBtnP">← Menú</button><span>/</span><span>Préstamos bancarios</span></div>';
+  var crumb = '<div class="crumb"><button id="backBtnP">← Menú</button><span>/</span>'+(cfg.crumb ? '<span>'+esc(cfg.crumb)+'</span><span>/</span>' : '')+'<span>'+esc(cfg.titulo)+'</span></div>';
   var fin = function(h){ app.innerHTML = headerHtml() + crumb + h; document.getElementById("backBtnP").onclick = function(){ STATE.view="menu"; render(); }; };
-  if(B.estado==="local") return fin('<div class="stage"><h3><span class="tag">PRÉSTAMOS</span> Solo dentro de claude.ai</h3><p class="desc">Los desgloses se guardan en la base compartida de la página, que existe solo dentro de claude.ai.</p></div>');
-  if(!B.listo) return fin('<div class="stage"><h3><span class="tag">PRÉSTAMOS</span> Conectando con la base compartida…</h3><p class="desc">'+esc(B.error || "Un momento.")+'</p></div>');
+  if(B.estado==="local") return fin('<div class="stage"><h3><span class="tag">'+cfg.tag+'</span> Solo dentro de claude.ai</h3><p class="desc">'+cfg.base+' se guardan en la base compartida de la página, que existe solo dentro de claude.ai.</p></div>');
+  if(!B.listo) return fin('<div class="stage"><h3><span class="tag">'+cfg.tag+'</span> Conectando con la base compartida…</h3><p class="desc">'+esc(B.error || "Un momento.")+'</p></div>');
   var empresas = {}; B.envios.forEach(function(e){ empresas[e.empresa] = 1; });
-  var grupos = prAgrupar(B.envios);
-  var h = '<div class="stage"><h3><span class="tag">PRÉSTAMOS</span> Préstamos bancarios</h3>' +
-    '<p class="desc">Los desgloses de los préstamos de cada empresa con los bancos. Llegan solos cuando se mandan al WhatsApp de la oficina, o se suben acá en PDF. Bajan a la PC con «Bajar a la PC», en la carpeta «PRESTAMOS», una por empresa.</p>' +
+  var grupos = prAgrupar(B.envios, cfg.casilla);
+  var h = '<div class="stage"><h3><span class="tag">'+cfg.tag+'</span> '+esc(cfg.titulo)+'</h3>' +
+    '<p class="desc">'+esc(cfg.desc)+'</p>' +
     (m.error ? '<div class="pp-error">'+esc(m.error)+'</div>' : '') +
     (m.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(m.ok)+'</div>' : '') +
-    '<div class="pp-filtros"><label class="btn-export" style="cursor:pointer">'+(m.archivo ? 'Cambiar PDF' : 'Subir un desglose (PDF)')+'<input type="file" id="prFile" accept=".pdf,application/pdf" style="display:none"></label>' +
+    '<div class="pp-filtros"><label class="btn-export" style="cursor:pointer">'+(m.archivo ? 'Cambiar PDF' : esc(cfg.subir))+'<input type="file" id="'+P+'File" accept=".pdf,application/pdf" style="display:none"></label>' +
       (m.archivo ? '<span class="cg-note" style="align-self:center">'+esc(m.archivo)+' · '+cbTamTexto(m.bytes ? m.bytes.length : 0)+'</span>' : '') + '</div>' +
-    (m.archivo ? '<div class="pp-filtros"><input class="cg-inp" id="prEmpresa" list="prEmpresas" placeholder="Empresa (ej. PANAFRUIT)" value="'+esc(m.empresa)+'">' +
-      '<datalist id="prEmpresas">'+Object.keys(empresas).sort().map(function(e){ return '<option value="'+esc(e)+'">'; }).join("")+'</datalist>' +
-      '<input class="cg-inp" id="prNota" placeholder="Banco y número de préstamo" value="'+esc(m.nota)+'">' +
-      '<input class="cg-inp" id="prDe" placeholder="Tu nombre" value="'+esc(m.de)+'" style="flex:0 1 200px;min-width:150px">' +
-      '<button class="btn-run" id="prEnviar"'+(m.enviando?' disabled':'')+'>'+(m.enviando?'Guardando…':'Guardar')+'</button></div>' : '') +
+    (m.archivo ? '<div class="pp-filtros"><input class="cg-inp" id="'+P+'Empresa" list="'+P+'Empresas" placeholder="Empresa (ej. PANAFRUIT)" value="'+esc(m.empresa)+'">' +
+      '<datalist id="'+P+'Empresas">'+Object.keys(empresas).sort().map(function(e){ return '<option value="'+esc(e)+'">'; }).join("")+'</datalist>' +
+      '<input class="cg-inp" id="'+P+'Nota" placeholder="'+esc(cfg.notaPh)+'" value="'+esc(m.nota)+'">' +
+      '<input class="cg-inp" id="'+P+'De" placeholder="Tu nombre" value="'+esc(m.de)+'" style="flex:0 1 200px;min-width:150px">' +
+      '<button class="btn-run" id="'+P+'Enviar"'+(m.enviando?' disabled':'')+'>'+(m.enviando?'Guardando…':'Guardar')+'</button></div>' : '') +
     '</div><div class="stage"><h3><span class="tag">RECIBIDOS</span> Por empresa</h3>' +
     (grupos.length ? '' : '<div class="empty-skip">Todavía no llegó ninguno.</div>') +
     grupos.map(function(g){
-      return '<div style="border-top:1px solid var(--line);padding:12px 0"><b>'+esc(g.empresa)+'</b> <span class="cg-note">· '+g.docs.length+' desglose'+(g.docs.length===1?'':'s')+'</span>' +
+      return '<div style="border-top:1px solid var(--line);padding:12px 0"><b>'+esc(g.empresa)+'</b> <span class="cg-note">· '+g.docs.length+' '+(g.docs.length===1?cfg.uno:cfg.varios)+'</span>' +
         '<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:8px"><tbody>' +
         g.docs.map(function(e){
           var comp = arcCompartidoTexto(arcCompartido(e.recibido, e.ts));
           return '<tr><td><b>'+esc(e.nombre.replace(/\.pdf$/i, ""))+'</b><div class="cg-note">'+cbTamTexto(e.tam)+(e.de?' · de '+esc(e.de):'')+(comp?' · '+esc(comp):'')+'</div>'+(e.nota?'<div class="cg-note">'+esc(e.nota)+'</div>':'')+'</td>' +
-            '<td style="white-space:nowrap;text-align:right"><button class="btn-export pr-bajar" data-id="'+esc(e.id)+'">Descargar</button> <button class="btn-export pr-quitar" data-id="'+esc(e.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
+            '<td style="white-space:nowrap;text-align:right"><button class="btn-export '+P+'-bajar" data-id="'+esc(e.id)+'">Descargar</button> <button class="btn-export '+P+'-quitar" data-id="'+esc(e.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
         }).join("") + '</tbody></table></div></div>';
     }).join("") + '</div>';
   fin(h);
   function porId(id){ return B.envios.filter(function(e){ return e.id===id; })[0]; }
-  var inp = document.getElementById("prFile");
+  var inp = document.getElementById(P+"File");
   if(inp) inp.addEventListener("change", function(ev){
     var file = ev.target.files && ev.target.files[0]; if(!file) return;
-    if(file.size>CB_MAX_BYTES){ m.error = "El archivo pesa "+cbTamTexto(file.size)+": el tope es "+cbTamTexto(CB_MAX_BYTES)+"."; renderPrestamos(); return; }
+    if(file.size>CB_MAX_BYTES){ m.error = "El archivo pesa "+cbTamTexto(file.size)+": el tope es "+cbTamTexto(CB_MAX_BYTES)+"."; redibujar(); return; }
     var rd = new FileReader();
     rd.onload = function(x){
       var u8 = new Uint8Array(x.target.result);
-      if(!cbEsPdf(u8)){ m.error = "Tiene que ser un PDF."; renderPrestamos(); return; }
-      m.archivo = file.name; m.bytes = u8; m.error = ""; m.ok = ""; renderPrestamos();
+      if(!cbEsPdf(u8)){ m.error = "Tiene que ser un PDF."; redibujar(); return; }
+      m.archivo = file.name; m.bytes = u8; m.error = ""; m.ok = ""; redibujar();
     };
     rd.readAsArrayBuffer(file);
   });
-  [["prEmpresa","empresa"],["prNota","nota"]].forEach(function(p){ var el = document.getElementById(p[0]); if(el) el.addEventListener("change", function(){ m[p[1]] = el.value; }); });
-  var de = document.getElementById("prDe");
+  [[P+"Empresa","empresa"],[P+"Nota","nota"]].forEach(function(p){ var el = document.getElementById(p[0]); if(el) el.addEventListener("change", function(){ m[p[1]] = el.value; }); });
+  var de = document.getElementById(P+"De");
   if(de) de.addEventListener("change", function(){ m.de = cbTexto(de.value, 60); guardarPref("conciliacionDe", m.de); });
-  var env = document.getElementById("prEnviar");
+  var env = document.getElementById(P+"Enviar");
   if(env) env.onclick = function(){
-    m.empresa = document.getElementById("prEmpresa").value; m.nota = document.getElementById("prNota").value;
+    m.empresa = document.getElementById(P+"Empresa").value; m.nota = document.getElementById(P+"Nota").value;
     var empresa = cbEmpresa(m.empresa);
-    if(!empresa){ m.error = "Escribí de qué empresa es."; renderPrestamos(); return; }
+    if(!empresa){ m.error = "Escribí de qué empresa es."; redibujar(); return; }
     var hoy = new Date(), mes = hoy.getFullYear()+"-"+("0"+(hoy.getMonth()+1)).slice(-2), nombre = cbTexto(m.archivo, 120);
-    m.enviando = true; m.error = ""; renderPrestamos();
-    cbGuardarEnvio(cbId(), m.bytes, { empresa:empresa, mes:mes, casilla:"prestPdf", nombre:nombre, de:cbTexto(m.de, 60), nota:cbTexto(m.nota, 200) }).then(function(){
+    m.enviando = true; m.error = ""; redibujar();
+    cbGuardarEnvio(cbId(), m.bytes, { empresa:empresa, mes:mes, casilla:cfg.casilla, nombre:nombre, de:cbTexto(m.de, 60), nota:cbTexto(m.nota, 200) }).then(function(){
       m.ok = "Guardado: "+nombre+" de "+empresa+"."; m.archivo = ""; m.bytes = null; m.nota = "";
-    }, function(e){ m.error = "No se pudo guardar: "+(e && (e.message||e.code) || "error")+"."; }).then(function(){ m.enviando = false; renderPrestamos(); });
+    }, function(e){ m.error = "No se pudo guardar: "+(e && (e.message||e.code) || "error")+"."; }).then(function(){ m.enviando = false; redibujar(); });
   };
-  app.querySelectorAll(".pr-bajar").forEach(function(b){
+  app.querySelectorAll("."+P+"-bajar").forEach(function(b){
     b.onclick = function(){
       var e = porId(b.getAttribute("data-id")); if(!e) return;
       cbTraer(e).then(function(u8){ return guardarArchivo(e.nombre, u8, "application/pdf"); },
         function(x){ avisar("No se pudo traer «"+e.nombre+"»: "+(x && x.message || "error")+"."); });
     };
   });
-  app.querySelectorAll(".pr-quitar").forEach(function(b){
+  app.querySelectorAll("."+P+"-quitar").forEach(function(b){
     b.onclick = function(){
       var e = porId(b.getAttribute("data-id")); if(!e) return;
       confirmar("¿Quitar «"+e.nombre+"» de "+e.empresa+" para todo el equipo? Si todavía no se bajó a la PC, se pierde.").then(function(ok){ if(ok) cbQuitar(e); });
@@ -11954,10 +11988,10 @@ function arcInventario(c, empresas){
           fuente:{ tipo:"trozos", col:"epartes", campo:"estado", e:e }, borrar:{ docs:["estprov/"+e.id], trozos:{ col:"epartes", id:e.id, n:e.partes } } }); });
   (c.envios||[]).map(function(d){ return cbEnvioValido(d.id, d.data); }).filter(Boolean).forEach(function(e){
     var m = /\.([a-z0-9]{2,4})$/i.exec(e.nombre), ext = m ? m[1].toLowerCase() : "xlsx";
-    if(e.casilla==="prestPdf"){
-      var comp = arcCompartido(e.recibido, e.ts);
-      add({ clave:"envios-"+e.id, carpeta:"PRESTAMOS", empresa:e.empresa,
-            base:"PRESTAMOS/"+epNombreSeguro(e.empresa, "SIN EMPRESA")+"/"+(comp ? comp.slice(0,10)+" " : "")+epNombreSeguro(e.nombre.replace(/\.[^.]+$/, ""), "prestamo"),
+    if(e.casilla==="prestPdf" || e.casilla==="liqPdf"){
+      var comp = arcCompartido(e.recibido, e.ts), carp = e.casilla==="liqPdf" ? "LIQUIDACIONES" : "PRESTAMOS";
+      add({ clave:"envios-"+e.id, carpeta:carp, empresa:e.empresa,
+            base:carp+"/"+epNombreSeguro(e.empresa, "SIN EMPRESA")+"/"+(comp ? comp.slice(0,10)+" " : "")+epNombreSeguro(e.nombre.replace(/\.[^.]+$/, ""), e.casilla==="liqPdf" ? "liquidacion" : "prestamo"),
             ext:ext, compartido:comp, fuente:{ tipo:"trozos", col:"partes", campo:"envio", e:e }, borrar:{ docs:["envios/"+e.id], trozos:{ col:"partes", id:e.id, n:e.partes } } });
       return;
     }
@@ -12370,7 +12404,7 @@ function mdIniciar(){
   if(!c || typeof c.use!=="function"){ MD.estado = "sin"; return; }
   c.use("mcp").then(function(mcp){ MD.mcp = mcp; MD.estado = mcp ? "listo" : "sin"; mdRedibujar(); }, function(){ MD.estado = "sin"; mdRedibujar(); });
 }
-function mdRedibujar(){ if(STATE.view==="modulo1" && STATE.results) renderResultados(); else if(STATE.view==="modulo5") rbRedibujar(); }
+function mdRedibujar(){ if(STATE.view==="modulo1" && STATE.results) renderResultados(); else if(STATE.view==="modulo5" || STATE.view==="planillas") rbRedibujar(); }
 function mdEnviadas(id){
   return claude.use("db").then(function(db){
     if(!db) return [];
@@ -12506,6 +12540,8 @@ function render(){
   if(STATE.view==="modulo7") return renderModulo7();
   if(STATE.view==="compras") return renderCompras();
   if(STATE.view==="prestamos") return renderPrestamos();
+  if(STATE.view==="planillas") return renderPlanillas();
+  if(STATE.view==="liquidaciones") return renderLiquidaciones();
   if(STATE.view==="archivo"){ ARC.items = null; ARC.ok = ""; return renderArchivo(); }
 }
 
@@ -12562,7 +12598,7 @@ function renderMenu(){
     // Pedido de Diba (18-nov-2026); formato del archivo de Banistmo recibido el 26-nov-2026. Por ahora arma
     // las retenciones de planilla; los pagos a proveedores por Banistmo vienen después.
     {id:"modulo5", nombre:"Plantilla de pagos Banistmo",
-      desc:"Arma el archivo .csv que se sube a Banistmo para pagar las retenciones de planilla de cada empresa, por quincena, a partir de la plantilla de retenciones.",
+      desc:"Arma el archivo .csv que se sube a Banistmo para pagar las retenciones de cada empresa, por quincena, a partir de la plantilla de retenciones. Las planillas están en RRHH.",
       enabled:true, icon:"🏦", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
       tagText:"retenciones .csv", action:"Abrir"},
     // Diba (2-dic-2026): los estados de cuenta de PROVEEDORES que llegan por WhatsApp, para cotejar con la
@@ -12581,7 +12617,17 @@ function renderMenu(){
     {id:"compras", nombre:"Facturas de compra",
       desc:"Las facturas para registrar la compra en el inventario, que llegan por WhatsApp. Por empresa, y a la PC en la carpeta «Facturas de compra».",
       enabled:true, icon:"📦", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
-      tagText:"fotos de WhatsApp", action:"Abrir"}
+      tagText:"fotos de WhatsApp", action:"Abrir"},
+    // Diba (18-dic-2026): bloque 5 RRHH. Las planillas salen del módulo 5 a su propio módulo; el módulo 5 queda
+    // con la plantilla de retenciones. Las liquidaciones laborales, aparte, como los préstamos.
+    {id:"planillas", nombre:"Planillas",
+      desc:"Las planillas y el décimo que llegan en PDF por WhatsApp, por empresa y quincena: retenciones y salarios a pagar por Banistmo y St. Georges, con sus pendientes.",
+      enabled:true, icon:"👥", iconBg:"var(--accent-green-bg)", tag:TAG_REVISION,
+      tagText:"PDF de WhatsApp", action:"Abrir"},
+    {id:"liquidaciones", nombre:"Liquidaciones",
+      desc:"Las liquidaciones laborales de cada empresa, que llegan por WhatsApp o se suben en PDF. Por empresa, y a la PC en la carpeta «Liquidaciones».",
+      enabled:true, icon:"📄", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
+      tagText:"PDF", action:"Abrir"}
   ];
   // El menú en bloques (Diba, 2-dic-2026): Conciliaciones, Pagos, Estados de cuenta y Facturas (vacío por ahora).
   var porId = {}; mods.forEach(function(m){ porId[m.id] = m; });
@@ -12601,7 +12647,8 @@ var MENU_BLOQUES = [
   { titulo:"Conciliaciones", modulos:["modulo1", "prestamos", "modulo3"] },
   { titulo:"Pagos", modulos:["modulo4", "modulo5", "modulo7"] },
   { titulo:"Estados de cuenta", modulos:["modulo6"] },
-  { titulo:"Facturas", modulos:["compras"] }
+  { titulo:"Facturas", modulos:["compras"] },
+  { titulo:"RRHH", modulos:["planillas", "liquidaciones"] }     // Diba, 18-dic-2026
 ];
 function tarjetaModulo(m){
     var el = document.createElement("div");

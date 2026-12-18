@@ -50,7 +50,7 @@ Verifica su propia lectura contra los totales que el navegador declara al pie (`
 
 Cada módulo sigue la misma plantilla: N espacios de carga de Excel (identificados con nombre/patrón esperado + estado "Sin subir"/"Subido: [nombre]"), detección automática de columnas por nombre de encabezado (tolerante a acentos/mayúsculas, soporta encabezados en 1 o 2 filas), lógica de comparación propia del módulo, y un checklist de hallazgos agrupado por paso/etapa, exportable a Excel (columnas: paso, fecha, banco/cuenta, hallazgo, fuente, corregido).
 
-**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulo 1, Préstamos bancarios —en lugar del 2 desde el 12-dic-2026— y el buzón bancario 3), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) y 4 Facturas (Facturas de compra, desde el 11-dic-2026). Un módulo nuevo se suma en `mods` y en su bloque.
+**El menú principal va en bloques** (`MENU_BLOQUES`, Diba, 2-dic-2026): 1 Conciliaciones (módulo 1, Préstamos bancarios —en lugar del 2 desde el 12-dic-2026— y el buzón bancario 3), 2 Pagos (4, 5 y el registro 7), 3 Estados de cuenta (6, proveedores) 4 Facturas (Facturas de compra, desde el 11-dic-2026) y 5 RRHH (Planillas y Liquidaciones, desde el 18-dic-2026). Un módulo nuevo se suma en `mods` y en su bloque.
 
 Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pendientes (1), multi-etapa (varios, con pasos encadenados).
 
@@ -66,6 +66,8 @@ Tipos de módulo según espacios de carga: conciliatorios (2), revisión de pend
 | 5 | Plantilla de pagos Banistmo | Retenciones de planilla (plantilla general, 26-nov-2026) y lectura de la planilla en PDF que llega por WhatsApp, con el archivo de retenciones y el de salarios aparte (30-nov-2026). Pendiente: los pagos a proveedores por Banistmo. Ver abajo |
 | 6 | Estados de cuenta de proveedores | Construido (2-dic-2026) — los estados que mandan los proveedores por WhatsApp, por empresa, bajados en un ZIP por empresa para la carpeta de la PC. Ver abajo |
 | — | Facturas de compra | Construido (11-dic-2026) — las facturas para registrar la compra en el inventario, no para pagar. Ver abajo |
+| — | Planillas (RRHH) | Construido (18-dic-2026) — las tarjetas de planilla y décimo salen del módulo 5 a su propio módulo. Ver abajo |
+| — | Liquidaciones (RRHH) | Construido (18-dic-2026) — las liquidaciones laborales, por empresa. Ver abajo |
 | 7 | Registro de plantilla de pagos | Construido (3-dic-2026) — el detalle de cada pago, subido desde la página y bajado en la carpeta «REGISTRO DE PLANTILLA DE PAGOS», una subcarpeta por empresa. Ver abajo |
 
 ### Módulo 1 — Conciliador Caja y Banco
@@ -145,6 +147,16 @@ Pedido de Diba (12-dic-2026): los desgloses de préstamo que mandó por WhatsApp
 - Vista `prestamos` (`renderPrestamos`, `prAgrupar`): por empresa, con quién lo mandó y cuándo, Descargar y ✕; se puede subir un PDF a mano con empresa y nota.
 - **A la PC** en `PRESTAMOS/<EMPRESA>/<fecha en que se compartió> Prestamo <número>.pdf`.
 - **Por WhatsApp**: paso b3 de las instrucciones **v8** de la tarea (el PDF suele venir escaneado y girado: se lee como imagen).
+
+### RRHH: Planillas y Liquidaciones
+
+Pedido de Diba (18-dic-2026): «crea en el punto 5 RRHH uno para planillas y otro para liquidaciones». Ese mismo día llegaron por WhatsApp las liquidaciones laborales de Natural (y de Ganadera y Apiario Safi) y la tarea las saltó, porque no dicen «INFORME DE PLANILLA».
+
+- **Planillas** (vista `planillas`, `renderPlanillas`): las mismas tarjetas de antes (`rpPlanillasHtml` / `rpBind`), sin cambios de lógica; siguen usando la base del módulo 5 (plantilla general, empresas internas, colaboradores, cheques). El módulo 5 queda con la plantilla de retenciones y un botón «Abrir Planillas». `rbRedibujar` y `rbAlCambiarBase` redibujan la vista en la que se está.
+- **Liquidaciones** (vista `liquidaciones`): la misma pantalla que Préstamos, generalizada en `renderBuzonPdf(cfg)` (`BZ_PRESTAMOS`, `BZ_LIQUIDACIONES`). Viajan por el buzón: `envios` con casilla `liqPdf` («Liquidación laboral», en `CB_SOLO_CARPETA`) y trozos en `partes`. `CB_DE_OTRO_MODULO` saca `prestPdf` y `liqPdf` del módulo 3 (ni se listan ni se ofrecen).
+- **A la PC** en `LIQUIDACIONES/<EMPRESA>/<fecha en que se compartió> Liquidacion <TRABAJADOR>.pdf`; bajada, sale de la base como los préstamos.
+- **Por WhatsApp**: paso **b4** de las instrucciones **v11** (PDF que dice «LIQUIDACION LABORAL»). La v11 también abre los **ZIP**: Panafruit mandó el 17-dic-2026 45 facturas, cada una en un ZIP con una foto, y la tarea los saltaba.
+- **«Mensaje no soportado»** (type 500 en LetsBot, el cuerpo llega como «رسالة غير مدعومة»): el 18-dic-2026 ocho de las 15 liquidaciones de Natural llegaron así. LetsBot no recibió el archivo, no hay URL y no se puede recuperar: hay que pedir que lo manden de nuevo.
 
 ### Facturas de compra (inventario)
 

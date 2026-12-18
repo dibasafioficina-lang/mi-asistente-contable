@@ -7556,7 +7556,8 @@ testAsync("la planilla llega de la base, se muestra, y al descargar se anota lo 
     "planillas/wa-1-2": { lectura: rpLecturaEj(), archivo: "https://malo.example/x.pdf", nombre: "<b>N</b>", recibido: "2026-11-30 10:00", extra: "se conserva" } });
   rbBaseReiniciar(); global.claude = { use: n => Promise.resolve(n === "db" ? F.db : (n === "downloads" ? { save: () => Promise.resolve(true) } : null)) };
   Object.assign(STATE.mod5, { filas: null, generadas: null, internas: null, planillas: [] });
-  STATE.view = "modulo5"; renderModulo5(); await ppTic();
+  // Desde el 18-dic-2026 las planillas tienen su módulo en RRHH; el módulo 5 solo enlaza.
+  STATE.view = "planillas"; renderPlanillas(); await ppTic();
   eq(rbBaseLista(), true);
   const h = app.innerHTML;
   eq(/SOLDEMI · 2ª quincena de noviembre 2026/.test(h), true);
@@ -7580,12 +7581,16 @@ test("con varias planillas, cada empresa arranca recogida y se despliega por sep
   Object.assign(STATE.mod5, { filas: [], generadas: {}, internas: [], colaboradores: [], planillasAbiertas: {},
     planillas: [{ id: "a", crudo: {}, lectura: rpLecturaEj(), recibido: "1", pagadas: [], descargas: [] },
                 { id: "b", crudo: {}, lectura: L2, recibido: "2", pagadas: [], descargas: [] }] });
-  STATE.view = "modulo5"; renderModulo5();
+  STATE.view = "planillas"; renderPlanillas();
   eq((app.innerHTML.match(/step-block plegado"><div class="step-head rp-head/g) || []).length, 2, "las dos recogidas");
   eq(app.innerHTML.indexOf("PANAFRUIT") < app.innerHTML.indexOf("SOLDEMI"), true, "ordenadas por empresa");
-  STATE.mod5.planillasAbiertas = { a: true }; renderModulo5();
+  STATE.mod5.planillasAbiertas = { a: true }; rbRedibujar();
+  eq(/RRHH<\/span><span>\/<\/span><span>Planillas/.test(app.innerHTML), true, "el redibujo se queda en Planillas");
   eq((app.innerHTML.match(/step-block plegado"><div class="step-head rp-head/g) || []).length, 1, "solo SOLDEMI desplegada");
   eq(/Descargar RETENCION DE SOLDEMI/.test(app.innerHTML), true);
+  STATE.view = "modulo5"; renderModulo5();
+  eq(/rp-head/.test(app.innerHTML), false, "el módulo 5 ya no muestra las planillas");
+  eq(/Abrir Planillas/.test(app.innerHTML), true);
   STATE.view = "menu"; Object.assign(STATE.mod5, { filas: null, generadas: null, internas: null, colaboradores: null, planillas: [], planillasAbiertas: {} });
 });
 
@@ -7702,6 +7707,24 @@ test("préstamos bancarios: el desglose va por el buzón, se agrupa por empresa 
   eq(prAgrupar(envios).map(g => g.empresa + ":" + g.docs.length).join(), "CALIZAS:1,PANAFRUIT:1", "solo los préstamos, por empresa");
   const it = arcInventario({ plantilla:[], bajados:[], planillas:[], bandeja:[], pagos:[], pagadas:[], regpagos:[], estprov:[], envios:crudos }, []);
   eq(arcRutas(it).join(" | "), "PRESTAMOS/PANAFRUIT/2026-12-11 Prestamo 010503608050.pdf | PRESTAMOS/CALIZAS/2026-12-11 Prestamo 010011804514.pdf | ESTADOS BANCARIOS/BLVD/2026-12/Estado de cuenta en PDF - St Georges 1 al 04-12-2026.pdf");
+});
+
+test("RRHH / liquidaciones: la liquidación laboral va por el buzón, no al módulo 3, y baja a LIQUIDACIONES", () => {
+  // Diba (18-dic-2026): «crea en el punto 5 RRHH uno para planillas y otro para liquidaciones». Las liquidaciones
+  // de Natural llegaron en PDF y la tarea las saltaba, porque no dicen «INFORME DE PLANILLA».
+  const mk = (id, empresa, casilla, nombre, ts) => ({ id, data:{ empresa, mes:"2026-11", casilla, nombre, tam:10, partes:1, ts, recibido:"2026-12-18 10:39" } });
+  const crudos = [ mk("wa-50765518362-1677", "NATURAL", "liqPdf", "Liquidacion ANGEL MONTEZUMA.pdf", 2),
+                   mk("wa-50765518362-1694", "GANADERA", "liqPdf", "Liquidacion RODOLFO ELLE.pdf", 3),
+                   mk("wa-50765518362-1539", "PANAFRUIT", "prestPdf", "Prestamo 1.pdf", 1) ];
+  const envios = crudos.map(d => cbEnvioValido(d.id, d.data));
+  eq(envios.every(Boolean), true, "la casilla liqPdf es válida");
+  eq(cbNombreCasilla("liqPdf"), "Liquidación laboral");
+  eq(prAgrupar(envios, "liqPdf").map(g => g.empresa + ":" + g.docs.length).join(), "GANADERA:1,NATURAL:1", "solo las liquidaciones, por empresa");
+  eq(prAgrupar(envios).map(g => g.empresa).join(), "PANAFRUIT", "préstamos sigue igual");
+  eq(!!CB_DE_OTRO_MODULO.liqPdf && !!CB_DE_OTRO_MODULO.prestPdf, true, "el módulo 3 no los lista ni los ofrece");
+  const it = arcInventario({ plantilla:[], bajados:[], planillas:[], bandeja:[], pagos:[], pagadas:[], regpagos:[], estprov:[], envios:crudos }, []);
+  eq(arcRutas(it).join(" | "), "LIQUIDACIONES/NATURAL/2026-12-18 Liquidacion ANGEL MONTEZUMA.pdf | LIQUIDACIONES/GANADERA/2026-12-18 Liquidacion RODOLFO ELLE.pdf | PRESTAMOS/PANAFRUIT/2026-12-18 Prestamo 1.pdf");
+  eq(it[0].borrar.docs.join(), "envios/wa-50765518362-1677", "bajada, sale de la base como los préstamos");
 });
 
 test("conciliación bancaria: el PDF de la banca (WhatsApp) entra al buzón, no va al conciliador y baja a la PC", () => {
@@ -7825,7 +7848,7 @@ test("estados de proveedores: el ZIP va por proveedor y se abre bien", () => {
 });
 test("menú: los estados de proveedores en su bloque y el buzón bancario en Conciliaciones", () => {
   eq(MENU_BLOQUES.map(b => b.titulo + ":" + b.modulos.join(",")).join(" | "),
-    "Conciliaciones:modulo1,prestamos,modulo3 | Pagos:modulo4,modulo5,modulo7 | Estados de cuenta:modulo6 | Facturas:compras");
+    "Conciliaciones:modulo1,prestamos,modulo3 | Pagos:modulo4,modulo5,modulo7 | Estados de cuenta:modulo6 | Facturas:compras | RRHH:planillas,liquidaciones");
 });
 
 test("registro de plantilla de pagos: una carpeta con ese nombre y una subcarpeta por empresa", () => {
