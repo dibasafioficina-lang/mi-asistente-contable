@@ -7803,6 +7803,33 @@ test("RRHH / liquidaciones: la liquidación laboral va por el buzón, no al mód
   eq(it[0].borrar.docs.join(), "envios/wa-50765518362-1677", "bajada, sale de la base como los préstamos");
 });
 
+test("RRHH / reembolso de salarios: el cuadro va por el buzón, acepta PDF, Excel y foto, y baja a REEMBOLSO DE SALARIOS", () => {
+  // Diba (28-dic-2026): «agrega debajo de RRHH el cuadro de reembolso de salarios para recibir esa información también».
+  const mk = (id, empresa, casilla, nombre, ts) => ({ id, data:{ empresa, mes:"2026-12", casilla, nombre, tam:10, partes:1, ts, recibido:"2026-12-28 09:15" } });
+  const crudos = [ mk("rs-0000001", "SHOPPING", "reembSal", "Reembolso salarios DIC.xlsx", 2),
+                   mk("rs-0000002", "BLVD", "reembSal", "Cuadro reembolso.pdf", 1),
+                   mk("wa-50765518362-1677", "NATURAL", "liqPdf", "Liquidacion ANGEL MONTEZUMA.pdf", 3) ];
+  const envios = crudos.map(d => cbEnvioValido(d.id, d.data));
+  eq(envios.every(Boolean), true, "la casilla reembSal es válida");
+  eq(cbNombreCasilla("reembSal"), "Reembolso de salarios");
+  eq(prAgrupar(envios, "reembSal").map(g => g.empresa + ":" + g.docs.length).join(), "BLVD:1,SHOPPING:1", "solo los reembolsos, por empresa");
+  eq(prAgrupar(envios, "liqPdf").map(g => g.empresa).join(), "NATURAL", "liquidaciones sigue igual");
+  eq(!!CB_DE_OTRO_MODULO.reembSal, true, "el módulo 3 no los lista ni los ofrece");
+  const it = arcInventario({ plantilla:[], bajados:[], planillas:[], bandeja:[], pagos:[], pagadas:[], regpagos:[], estprov:[], envios:crudos }, []);
+  eq(arcRutas(it).join(" | "), "REEMBOLSO DE SALARIOS/SHOPPING/2026-12-28 Reembolso salarios DIC.xlsx | REEMBOLSO DE SALARIOS/BLVD/2026-12-28 Cuadro reembolso.pdf | LIQUIDACIONES/NATURAL/2026-12-28 Liquidacion ANGEL MONTEZUMA.pdf");
+  eq(it[0].borrar.docs.join(), "envios/rs-0000001", "bajado, sale de la base como las liquidaciones");
+  eq(HS_CARPETA_MODULO["REEMBOLSO DE SALARIOS"], "reembolsos", "el historial de descargas va a su módulo");
+  // El tipo se mira por los primeros bytes, no por el nombre.
+  eq(bzTipoArchivo(new Uint8Array([0x25,0x50,0x44,0x46,0x2d])), "pdf");
+  eq(bzTipoArchivo(new Uint8Array([0x50,0x4b,0x03,0x04,0])), "xlsx");
+  eq(bzTipoArchivo(new Uint8Array([0xd0,0xcf,0x11,0xe0,0])), "xls");
+  eq(bzTipoArchivo(new Uint8Array([0xff,0xd8,0xff,0xe0])), "jpg");
+  eq(bzTipoArchivo(new Uint8Array([0x89,0x50,0x4e,0x47])), "png");
+  eq(bzTipoArchivo(new Uint8Array([0x68,0x6f,0x6c,0x61])), "", "un texto cualquiera no entra");
+  eq(bzMimeDe("Cuadro.XLSX"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  eq(bzMimeDe("foto.jpeg"), "image/jpeg");
+});
+
 test("conciliación bancaria: el PDF de la banca (WhatsApp) entra al buzón, no va al conciliador y baja a la PC", () => {
   // Diba (4-dic-2026): mandaron por WhatsApp los «Resumen de su Cuenta» de St. Georges y no aparecían.
   const mk = (id, casilla, nombre, ts) => cbEnvioValido(id, { empresa:"BLVD", mes:"2026-12", casilla, nombre, tam:10, partes:1, ts });
@@ -7924,7 +7951,7 @@ test("estados de proveedores: el ZIP va por proveedor y se abre bien", () => {
 });
 test("menú: los estados de proveedores en su bloque y el buzón bancario en Conciliaciones", () => {
   eq(MENU_BLOQUES.map(b => b.titulo + ":" + b.modulos.join(",")).join(" | "),
-    "Bancos:prestamos,modulo3 | Pagos:modulo4,modulo5,modulo7 | Proveedores:modulo6,compras | RRHH:planillas,liquidaciones");
+    "Bancos:prestamos,modulo3 | Pagos:modulo4,modulo5,modulo7 | Proveedores:modulo6,compras | RRHH:planillas,liquidaciones,reembolsos");
 });
 
 test("registro de plantilla de pagos: una carpeta con ese nombre y una subcarpeta por empresa", () => {

@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.18f";
+var APP_VERSION = "2026.12.28a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -10932,7 +10932,7 @@ var CB_CASILLAS = ["estBanistmo","estStg","estBancoGeneral"]
   .concat(CUENTAS_EXTRA.map(function(c){ return c.keyEst; }))
   .concat(["retVisa","diarioCaja","reporte","diarioBanistmo","diarioStg","diarioBancoGeneral"])
   .concat(CUENTAS_EXTRA.map(function(c){ return c.keyDiario; }))
-  .concat(["transitoPrevio", "estPdf", "prestPdf", "liqPdf"]);
+  .concat(["transitoPrevio", "estPdf", "prestPdf", "liqPdf", "reembSal"]);
 /* «estPdf» (Diba, 4-dic-2026): el estado de cuenta impreso en PDF desde la banca en línea («Resumen de su
    Cuenta» de St. Georges). Llega por WhatsApp —la tarea lo guarda acá, en el buzón— o se sube a mano. NO va al
    conciliador (el Módulo 1 lee Excel): se ve en Recibidos, se descarga y baja a la PC en ESTADOS BANCARIOS. */
@@ -10941,9 +10941,12 @@ var CB_CASILLAS = ["estBanistmo","estStg","estBancoGeneral"]
    la PC en su propia carpeta, PRESTAMOS/<EMPRESA>/. */
 /* «liqPdf» (Diba, 18-dic-2026): la liquidación laboral de un trabajador («LIQUIDACION LABORAL», en PDF). Va al
    bloque RRHH, módulo «Liquidaciones», y baja a la PC en LIQUIDACIONES/<EMPRESA>/. */
-var CB_SOLO_CARPETA = { estPdf:"Estado de cuenta en PDF", prestPdf:"Desglose de préstamo", liqPdf:"Liquidación laboral" };
+/* «reembSal» (Diba, 28-dic-2026): el cuadro de reembolso de salarios. Va al bloque RRHH, módulo «Reembolso de
+   salarios», y baja a la PC en REEMBOLSO DE SALARIOS/<EMPRESA>/. Un cuadro suele ser Excel: por eso este buzón
+   acepta PDF, Excel y foto (`bzTipoArchivo`). */
+var CB_SOLO_CARPETA = { estPdf:"Estado de cuenta en PDF", prestPdf:"Desglose de préstamo", liqPdf:"Liquidación laboral", reembSal:"Reembolso de salarios" };
 // Las casillas que tienen su propio módulo y no se ven ni se ofrecen en el buzón bancario.
-var CB_DE_OTRO_MODULO = { prestPdf:1, liqPdf:1 };
+var CB_DE_OTRO_MODULO = { prestPdf:1, liqPdf:1, reembSal:1 };
 function cbEsPdf(u8){ return !!(u8 && u8.length>4 && u8[0]===0x25 && u8[1]===0x50 && u8[2]===0x44 && u8[3]===0x46); }
 function cbNombreCasilla(k){ return CB_SOLO_CARPETA[k] || String(FILE_LABELS[k]||k).replace(/\s*\(Paso \d\)\s*$/, ""); }
 function cbTexto(s, max){ return String(s===null||s===undefined?"":s).replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max||80); }
@@ -11055,7 +11058,7 @@ function cbIniciarBase(){
     cbRedibujar();
   }, function(){ B.estado = "local"; cbRedibujar(); });
 }
-function cbRedibujar(){ if(STATE.view==="modulo3") renderModulo3(); else if(STATE.view==="prestamos") renderPrestamos(); else if(STATE.view==="liquidaciones") renderLiquidaciones(); }
+function cbRedibujar(){ if(STATE.view==="modulo3") renderModulo3(); else if(STATE.view==="prestamos") renderPrestamos(); else if(STATE.view==="liquidaciones") renderLiquidaciones(); else if(STATE.view==="reembolsos") renderReembolsos(); }
 function cbId(){
   var r = ""; for(var i=0;i<10;i++) r += "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random()*36)];
   return Date.now().toString(36)+"-"+r;
@@ -11268,6 +11271,24 @@ var BZ_PRESTAMOS = { view:"prestamos", casilla:"prestPdf", estado:"prest", tag:"
 var BZ_LIQUIDACIONES = { view:"liquidaciones", casilla:"liqPdf", estado:"liq", tag:"LIQUIDACIONES", titulo:"Liquidaciones", pre:"lq", crumb:"RRHH",
   desc:"Las liquidaciones laborales de cada empresa. Llegan solas cuando se mandan al WhatsApp de la oficina, o se suben acá en PDF. Bajan a la PC con «Bajar a la PC», en la carpeta «LIQUIDACIONES», una por empresa.",
   subir:"Subir una liquidación (PDF)", notaPh:"Trabajador", uno:"liquidación", varios:"liquidaciones", base:"Las liquidaciones" };
+/* Reembolso de salarios (Diba, 28-dic-2026: «agrega debajo de RRHH el cuadro de reembolso de salarios para recibir
+   esa información también»): la misma pantalla, con su casilla (`reembSal`) y su carpeta. Acepta además Excel y foto. */
+var BZ_REEMBOLSOS = { view:"reembolsos", casilla:"reembSal", estado:"reemb", tag:"REEMBOLSOS", titulo:"Reembolso de salarios", pre:"rs", crumb:"RRHH", otros:true,
+  desc:"Los cuadros de reembolso de salarios de cada empresa. Se suben acá en PDF, Excel o foto, y bajan a la PC con «Bajar a la PC», en la carpeta «REEMBOLSO DE SALARIOS», una por empresa.",
+  subir:"Subir un cuadro (PDF, Excel o foto)", notaPh:"Período o detalle", uno:"cuadro", varios:"cuadros", base:"Los cuadros" };
+// Qué archivo es, por sus primeros bytes (no por el nombre): pdf, xlsx, xls, jpg o png; "" si no es ninguno.
+function bzTipoArchivo(u8){
+  if(cbEsPdf(u8)) return "pdf";
+  if(!u8 || u8.length<4) return "";
+  if(u8[0]===0x50 && u8[1]===0x4b && u8[2]===0x03 && u8[3]===0x04) return "xlsx";
+  if(u8[0]===0xd0 && u8[1]===0xcf && u8[2]===0x11 && u8[3]===0xe0) return "xls";
+  if(u8[0]===0xff && u8[1]===0xd8 && u8[2]===0xff) return "jpg";
+  if(u8[0]===0x89 && u8[1]===0x50 && u8[2]===0x4e && u8[3]===0x47) return "png";
+  return "";
+}
+var BZ_MIME = { pdf:"application/pdf", xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xls:"application/vnd.ms-excel", jpg:"image/jpeg", png:"image/png" };
+function bzMimeDe(nombre){ var m = /\.([a-z0-9]{2,4})$/i.exec(String(nombre||"")), x = m ? m[1].toLowerCase() : "pdf"; return BZ_MIME[x==="jpeg" ? "jpg" : x] || "application/octet-stream"; }
+function renderReembolsos(){ return renderBuzonPdf(BZ_REEMBOLSOS); }
 function renderPrestamos(){ return renderBuzonPdf(BZ_PRESTAMOS); }
 function renderLiquidaciones(){ return renderBuzonPdf(BZ_LIQUIDACIONES); }
 function renderBuzonPdf(cfg){
@@ -11285,7 +11306,7 @@ function renderBuzonPdf(cfg){
     '<p class="desc">'+esc(cfg.desc)+'</p>' +
     (m.error ? '<div class="pp-error">'+esc(m.error)+'</div>' : '') +
     (m.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(m.ok)+'</div>' : '') +
-    '<div class="pp-filtros"><label class="btn-export" style="cursor:pointer">'+(m.archivo ? 'Cambiar PDF' : esc(cfg.subir))+'<input type="file" id="'+P+'File" accept=".pdf,application/pdf" style="display:none"></label>' +
+    '<div class="pp-filtros"><label class="btn-export" style="cursor:pointer">'+(m.archivo ? (cfg.otros ? 'Cambiar archivo' : 'Cambiar PDF') : esc(cfg.subir))+'<input type="file" id="'+P+'File" accept="'+(cfg.otros ? '.pdf,.xlsx,.xls,.jpg,.jpeg,.png' : '.pdf,application/pdf')+'" style="display:none"></label>' +
       (m.archivo ? '<span class="cg-note" style="align-self:center">'+esc(m.archivo)+' · '+cbTamTexto(m.bytes ? m.bytes.length : 0)+'</span>' : '') + '</div>' +
     (m.archivo ? '<div class="pp-filtros"><input class="cg-inp" id="'+P+'Empresa" list="'+P+'Empresas" placeholder="Empresa (ej. PANAFRUIT)" value="'+esc(m.empresa)+'">' +
       '<datalist id="'+P+'Empresas">'+Object.keys(empresas).sort().map(function(e){ return '<option value="'+esc(e)+'">'; }).join("")+'</datalist>' +
@@ -11299,7 +11320,7 @@ function renderBuzonPdf(cfg){
         '<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:8px"><tbody>' +
         g.docs.map(function(e){
           var comp = arcCompartidoTexto(arcCompartido(e.recibido, e.ts));
-          return '<tr><td><b>'+esc(e.nombre.replace(/\.pdf$/i, ""))+'</b><div class="cg-note">'+cbTamTexto(e.tam)+(e.de?' · de '+esc(e.de):'')+(comp?' · '+esc(comp):'')+'</div>'+(e.nota?'<div class="cg-note">'+esc(e.nota)+'</div>':'')+'</td>' +
+          return '<tr><td><b>'+esc(cfg.otros ? e.nombre : e.nombre.replace(/\.pdf$/i, ""))+'</b><div class="cg-note">'+cbTamTexto(e.tam)+(e.de?' · de '+esc(e.de):'')+(comp?' · '+esc(comp):'')+'</div>'+(e.nota?'<div class="cg-note">'+esc(e.nota)+'</div>':'')+'</td>' +
             '<td style="white-space:nowrap;text-align:right"><button class="btn-export '+P+'-bajar" data-id="'+esc(e.id)+'">Descargar</button> <button class="btn-export '+P+'-quitar" data-id="'+esc(e.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
         }).join("") + '</tbody></table></div></div>';
     }).join("") + '</div>';
@@ -11312,7 +11333,8 @@ function renderBuzonPdf(cfg){
     var rd = new FileReader();
     rd.onload = function(x){
       var u8 = new Uint8Array(x.target.result);
-      if(!cbEsPdf(u8)){ m.error = "Tiene que ser un PDF."; redibujar(); return; }
+      var tipo = bzTipoArchivo(u8);
+      if(cfg.otros ? !tipo : tipo!=="pdf"){ m.error = cfg.otros ? "Tiene que ser un PDF, un Excel (.xlsx o .xls) o una foto (JPG o PNG)." : "Tiene que ser un PDF."; redibujar(); return; }
       m.archivo = file.name; m.bytes = u8; m.error = ""; m.ok = ""; redibujar();
     };
     rd.readAsArrayBuffer(file);
@@ -11334,7 +11356,7 @@ function renderBuzonPdf(cfg){
   app.querySelectorAll("."+P+"-bajar").forEach(function(b){
     b.onclick = function(){
       var e = porId(b.getAttribute("data-id")); if(!e) return;
-      cbTraer(e).then(function(u8){ return guardarArchivo(e.nombre, u8, "application/pdf"); },
+      cbTraer(e).then(function(u8){ return guardarArchivo(e.nombre, u8, bzMimeDe(e.nombre)); },
         function(x){ avisar("No se pudo traer «"+e.nombre+"»: "+(x && x.message || "error")+"."); });
     };
   });
@@ -12010,10 +12032,10 @@ function arcInventario(c, empresas){
           fuente:{ tipo:"trozos", col:"epartes", campo:"estado", e:e }, borrar:{ docs:["estprov/"+e.id], trozos:{ col:"epartes", id:e.id, n:e.partes } } }); });
   (c.envios||[]).map(function(d){ return cbEnvioValido(d.id, d.data); }).filter(Boolean).forEach(function(e){
     var m = /\.([a-z0-9]{2,4})$/i.exec(e.nombre), ext = m ? m[1].toLowerCase() : "xlsx";
-    if(e.casilla==="prestPdf" || e.casilla==="liqPdf"){
-      var comp = arcCompartido(e.recibido, e.ts), carp = e.casilla==="liqPdf" ? "LIQUIDACIONES" : "PRESTAMOS";
+    if(e.casilla==="prestPdf" || e.casilla==="liqPdf" || e.casilla==="reembSal"){
+      var comp = arcCompartido(e.recibido, e.ts), carp = e.casilla==="liqPdf" ? "LIQUIDACIONES" : e.casilla==="reembSal" ? "REEMBOLSO DE SALARIOS" : "PRESTAMOS";
       add({ clave:"envios-"+e.id, carpeta:carp, empresa:e.empresa,
-            base:carp+"/"+epNombreSeguro(e.empresa, "SIN EMPRESA")+"/"+(comp ? comp.slice(0,10)+" " : "")+epNombreSeguro(e.nombre.replace(/\.[^.]+$/, ""), e.casilla==="liqPdf" ? "liquidacion" : "prestamo"),
+            base:carp+"/"+epNombreSeguro(e.empresa, "SIN EMPRESA")+"/"+(comp ? comp.slice(0,10)+" " : "")+epNombreSeguro(e.nombre.replace(/\.[^.]+$/, ""), e.casilla==="liqPdf" ? "liquidacion" : e.casilla==="reembSal" ? "reembolso" : "prestamo"),
             ext:ext, compartido:comp, fuente:{ tipo:"trozos", col:"partes", campo:"envio", e:e }, borrar:{ docs:["envios/"+e.id], trozos:{ col:"partes", id:e.id, n:e.partes } } });
       return;
     }
@@ -12580,9 +12602,9 @@ var HS = { db:null, iniciada:false, docs:[], listo:false, borrando:{} };
 // Supabase lo guarda antes (corre a diario) y al borrarse lo marca borrado, no lo pierde.
 var HS_DIAS = 30;
 function hsVencido(h, ahora){ return !h.ts || (ahora - h.ts) > HS_DIAS*86400000; }
-var HS_MODULOS = { modulo1:1, modulo3:1, modulo4:1, modulo5:1, modulo6:1, modulo7:1, compras:1, prestamos:1, planillas:1, liquidaciones:1, archivo:1 };
+var HS_MODULOS = { modulo1:1, modulo3:1, modulo4:1, modulo5:1, modulo6:1, modulo7:1, compras:1, prestamos:1, planillas:1, liquidaciones:1, reembolsos:1, archivo:1 };
 var HS_CARPETA_MODULO = { "PLANILLAS":"planillas", "FACTURAS":"modulo4", "FACTURAS DE COMPRA":"compras", "REGISTRO DE PLANTILLA DE PAGOS":"modulo7",
-  "ESTADOS DE CUENTA":"modulo6", "ESTADOS BANCARIOS":"modulo3", "PRESTAMOS":"prestamos", "LIQUIDACIONES":"liquidaciones" };
+  "ESTADOS DE CUENTA":"modulo6", "ESTADOS BANCARIOS":"modulo3", "PRESTAMOS":"prestamos", "LIQUIDACIONES":"liquidaciones", "REEMBOLSO DE SALARIOS":"reembolsos" };
 function hsModuloDeVista(v){ return HS_MODULOS[v] ? v : "archivo"; }
 function hsMes(ts){ var d = new Date(ts); return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2); }
 function hsValido(id, x){
@@ -12666,6 +12688,7 @@ function renderVista(){
   if(STATE.view==="prestamos") return renderPrestamos();
   if(STATE.view==="planillas") return renderPlanillas();
   if(STATE.view==="liquidaciones") return renderLiquidaciones();
+  if(STATE.view==="reembolsos") return renderReembolsos();
   if(STATE.view==="archivo"){ ARC.items = null; ARC.ok = ""; return renderArchivo(); }
 }
 
@@ -12751,7 +12774,12 @@ function renderMenu(){
     {id:"liquidaciones", nombre:"Liquidaciones",
       desc:"Las liquidaciones laborales de cada empresa, que llegan por WhatsApp o se suben en PDF. Por empresa, y a la PC en la carpeta «Liquidaciones».",
       enabled:true, icon:"📄", iconBg:"var(--accent-purple-bg)", tag:TAG_REVISION,
-      tagText:"PDF", action:"Abrir"}
+      tagText:"PDF", action:"Abrir"},
+    // Diba (28-dic-2026): el cuadro de reembolso de salarios, debajo de Liquidaciones.
+    {id:"reembolsos", nombre:"Reembolso de salarios",
+      desc:"Los cuadros de reembolso de salarios de cada empresa, que se suben en PDF, Excel o foto. Por empresa, y a la PC en la carpeta «Reembolso de salarios».",
+      enabled:true, icon:"💵", iconBg:"var(--accent-green-bg)", tag:TAG_REVISION,
+      tagText:"PDF o Excel", action:"Abrir"}
   ];
   // El menú en bloques (Diba, 2-dic-2026; renombrados el 18-dic-2026): Bancos, Pagos, Proveedores y RRHH. El número sale del orden.
   var porId = {}; mods.forEach(function(m){ porId[m.id] = m; });
@@ -12774,7 +12802,7 @@ var MENU_BLOQUES = [
   { titulo:"Pagos", modulos:["modulo4", "modulo5", "modulo7"] },
   // Antes «Estados de cuenta»; las Facturas de compra entran acá y el bloque «Facturas» desaparece (Diba, 18-dic-2026).
   { titulo:"Proveedores", modulos:["modulo6", "compras"] },
-  { titulo:"RRHH", modulos:["planillas", "liquidaciones"] }     // Diba, 18-dic-2026
+  { titulo:"RRHH", modulos:["planillas", "liquidaciones", "reembolsos"] }     // Diba, 18-dic-2026
 ];
 function tarjetaModulo(m){
     var el = document.createElement("div");
