@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.29a";
+var APP_VERSION = "2026.12.29b";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -8380,7 +8380,7 @@ function cmpAgrupar(compras, empresas){
 }
 function renderCompras(){
   var m = STATE.mod4, B = PP_BASE;
-  ppIniciarBase();
+  ppIniciarBase(); cbIniciarBase();
   var crumb = '<div class="crumb"><button id="backBtnC">← Menú</button><span>/</span><span>Facturas de compra</span></div>';
   if(B.estado==="local"){
     app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">COMPRAS</span> Solo dentro de claude.ai</h3><p class="desc">Las facturas de compra llegan por WhatsApp a la base compartida de la página, que existe solo dentro de claude.ai.</p></div>';
@@ -8412,8 +8412,10 @@ function renderCompras(){
                 : '<button class="btn-plegar cmp-pagar" data-id="'+rbAtr(c.id)+'" title="Pasarla a «Facturas por revisar» de la Plantilla de pagos STG">Es para pagar</button> ') +
               '<button class="btn-plegar cmp-quitar" data-id="'+rbAtr(c.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
         }).join("") + '</tbody></table></div></div>';
-    }).join("") + '</div>';
+    }).join("") + '</div>' +
+    bzPorLeerHtml(BZ_FACT_COMPRA, "Subir una factura de compra", "Para registrar la compra, igual que las que llegan por WhatsApp. La tarea la lee en su próxima corrida y aparece arriba, en su empresa.");
   app.innerHTML = headerHtml() + crumb + h;
+  bzPorLeerBind(BZ_FACT_COMPRA, renderCompras);
   document.getElementById("backBtnC").onclick = function(){ STATE.view="menu"; render(); };
   function porId(id){ return compras.filter(function(c){ return c.id===id; })[0]; }
   app.querySelectorAll(".cmp-pagar").forEach(function(b){
@@ -9036,7 +9038,7 @@ function renderPagosMod4(){
   var conArchivo = empresas.filter(function(e){ return ppPagosListos(pagos, e).length>0; });
   area.innerHTML = '<div class="stage"><h3><span class="tag">PAGOS</span> Pendientes de elevar</h3>' +
     '<p class="desc">Cada pago toma la cuenta y el nombre de la plantilla madre; la factura y el monto los ponés vos o salen de la foto de la factura. Al archivo solo entra lo que confirmaste, y un pago editado hay que volver a confirmarlo.</p>' +
-    ppFormHtml(P) + ppLectorHtml() +
+    ppFormHtml(P) + ppLectorHtml() + ppSubirHtml() +
     // Con pagos confirmados en varias empresas, un solo clic baja una plantilla por cada una.
     (conArchivo.length>1 ? '<div class="pp-acciones pp-todas"><button class="btn-export" id="ppBajarTodas">Descargar las '+conArchivo.length+' plantillas · una por empresa</button></div>' : '') +
     (empresas.length ? empresas.map(ppBloqueEmpresaHtml).join("") : '<div class="empty-skip">No hay pagos pendientes.</div>') +
@@ -9046,6 +9048,7 @@ function renderPagosMod4(){
   function pago(id){ return pagos.filter(function(p){ return p.id===id; })[0]; }
   function redibujar(){ ppGuardarPagos(); renderPagosMod4(); }
   ppBindLector(area);
+  if(STATE.mod4.lector===false) bzPorLeerBind(BZ_FACT_PAGO, renderPagosMod4);
   var fo = m.form;
   [["ppfBenef","benef"],["ppfFactura","factura"],["ppfMonto","monto"]].forEach(function(par){
     var el = document.getElementById(par[0]);
@@ -9408,6 +9411,13 @@ function ppFotoHtml(it){
 }
 // Las facturas a revisar: primero las que llegaron por WhatsApp, después las fotos elegidas a mano.
 function ppItemsLector(){ var m = STATE.mod4; return (m.bandeja||[]).concat(m.fotos); }
+/* Sin lectura de fotos en esta cuenta (Diba, 29-dic-2026: un invitado no veía cómo subir una factura): la factura
+   se sube al buzón y la lee la tarea, que la deja en «Facturas por revisar» como si hubiera llegado por WhatsApp. */
+function ppSubirHtml(){
+  if(STATE.mod4.lector!==false) return "";
+  cbIniciarBase();
+  return bzPorLeerHtml(BZ_FACT_PAGO, "Subir una factura para pago", "Tu cuenta no tiene la lectura de fotos de Claude en esta página, así que la factura la lee la tarea de WhatsApp en su próxima corrida (cada hora) y aparece en «Facturas por revisar», lista para cruzar y confirmar.");
+}
 function ppLectorHtml(){
   var m = STATE.mod4;
   // El cruce va antes de podar: la cuenta que propone ayuda a reconocer una factura ya pagada.
@@ -10793,7 +10803,7 @@ function rbImportar(texto){
    lógica es la misma y sigue usando la base del módulo 5 (plantilla general, empresas internas, colaboradores). */
 function renderPlanillas(){
   var B = RB_BASE;
-  rbIniciarBase();
+  rbIniciarBase(); cbIniciarBase();
   var crumb = '<div class="crumb"><button id="backBtnPl">← Menú</button><span>/</span><span>RRHH</span><span>/</span><span>Planillas</span></div>';
   if(!rbBaseLista()){
     app.innerHTML = headerHtml() + crumb + '<div class="stage"><h3><span class="tag">PLANILLAS</span> Conectando con la base compartida…</h3>' +
@@ -10802,9 +10812,11 @@ function renderPlanillas(){
     return;
   }
   app.innerHTML = headerHtml() + crumb + (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') + rpPlanillasHtml() +
+    bzPorLeerHtml(BZ_PLANILLA, "Subir una planilla", "El PDF del informe de planilla o del décimo, como sale del sistema. La tarea lo lee en su próxima corrida y la planilla aparece arriba, con sus archivos de retenciones y salarios.") +
     '<div class="cg-note" style="margin:8px 0 24px">Las cuentas salen de la plantilla general de retenciones, la de empresas internas y la de colaboradores, que se editan en <a href="#" id="plIrM5">Plantilla de pagos Banistmo</a>.</div>';
   document.getElementById("backBtnPl").onclick = function(){ STATE.view="menu"; render(); };
   var ir = document.getElementById("plIrM5"); if(ir) ir.onclick = function(ev){ ev.preventDefault(); STATE.view = "modulo5"; render(); };
+  bzPorLeerBind(BZ_PLANILLA, renderPlanillas);
   rpBind();
 }
 function renderModulo5(){
@@ -10932,7 +10944,7 @@ var CB_CASILLAS = ["estBanistmo","estStg","estBancoGeneral"]
   .concat(CUENTAS_EXTRA.map(function(c){ return c.keyEst; }))
   .concat(["retVisa","diarioCaja","reporte","diarioBanistmo","diarioStg","diarioBancoGeneral"])
   .concat(CUENTAS_EXTRA.map(function(c){ return c.keyDiario; }))
-  .concat(["transitoPrevio", "estPdf", "prestPdf", "liqPdf", "reembSal"]);
+  .concat(["transitoPrevio", "estPdf", "prestPdf", "liqPdf", "reembSal", "factPago", "factCompra", "planPdf"]);
 /* «estPdf» (Diba, 4-dic-2026): el estado de cuenta impreso en PDF desde la banca en línea («Resumen de su
    Cuenta» de St. Georges). Llega por WhatsApp —la tarea lo guarda acá, en el buzón— o se sube a mano. NO va al
    conciliador (el Módulo 1 lee Excel): se ve en Recibidos, se descarga y baja a la PC en ESTADOS BANCARIOS. */
@@ -10944,9 +10956,13 @@ var CB_CASILLAS = ["estBanistmo","estStg","estBancoGeneral"]
 /* «reembSal» (Diba, 28-dic-2026): el cuadro de reembolso de salarios. Va al bloque RRHH, módulo «Reembolso de
    salarios», y baja a la PC en REEMBOLSO DE SALARIOS/<EMPRESA>/. Un cuadro suele ser Excel: por eso este buzón
    acepta PDF, Excel y foto (`bzTipoArchivo`). */
-var CB_SOLO_CARPETA = { estPdf:"Estado de cuenta en PDF", prestPdf:"Desglose de préstamo", liqPdf:"Liquidación laboral", reembSal:"Reembolso de salarios" };
+var CB_SOLO_CARPETA = { estPdf:"Estado de cuenta en PDF", prestPdf:"Desglose de préstamo", liqPdf:"Liquidación laboral", reembSal:"Reembolso de salarios",
+                        factPago:"Factura para pago", factCompra:"Factura de compra", planPdf:"Planilla en PDF" };
 // Las casillas que tienen su propio módulo y no se ven ni se ofrecen en el buzón bancario.
-var CB_DE_OTRO_MODULO = { prestPdf:1, liqPdf:1, reembSal:1 };
+var CB_DE_OTRO_MODULO = { prestPdf:1, liqPdf:1, reembSal:1, factPago:1, factCompra:1, planPdf:1 };
+/* Lo subido desde la página que lee la tarea (Diba, 29-dic-2026; ver «Subir desde cualquier módulo»): la factura
+   para pago (Plantilla de pagos STG), la de compra y la planilla. La empresa puede faltar: la dice el documento. */
+var CB_POR_LEER = { factPago:1, factCompra:1, planPdf:1 };
 function cbEsPdf(u8){ return !!(u8 && u8.length>4 && u8[0]===0x25 && u8[1]===0x50 && u8[2]===0x44 && u8[3]===0x46); }
 function cbNombreCasilla(k){ return CB_SOLO_CARPETA[k] || String(FILE_LABELS[k]||k).replace(/\s*\(Paso \d\)\s*$/, ""); }
 function cbTexto(s, max){ return String(s===null||s===undefined?"":s).replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max||80); }
@@ -10967,8 +10983,9 @@ function cbEnvioValido(id, x){
   if(typeof partes!=="number" || partes<1 || partes>200 || Math.floor(partes)!==partes) return null;
   if(typeof tam!=="number" || tam<1 || tam>CB_MAX_BYTES) return null;
   var empresa = cbEmpresa(x.empresa), nombre = cbTexto(x.nombre, 120);
-  if(!empresa || !nombre) return null;
+  if((!empresa && !CB_POR_LEER[x.casilla]) || !nombre) return null;
   return { id:String(id), empresa:empresa, mes:x.mes, casilla:x.casilla, nombre:nombre, tam:tam, partes:partes,
+           procesado:CB_POR_LEER[x.casilla] ? cbTexto(x.procesado, 80) : "",
            gz:x.gz===true, sha:/^[0-9a-f]{64}$/.test(String(x.sha||"")) ? x.sha : "",
            de:cbTexto(x.de, 60), nota:cbTexto(x.nota, 200), ts:typeof x.ts==="number" ? x.ts : 0,
            recibido:cbTexto(x.recibido || (/WhatsApp el (20\d\d-\d\d-\d\d \d\d:\d\d)/.exec(String(x.nota||""))||[])[1], 20) };
@@ -11053,12 +11070,26 @@ function cbIniciarBase(){
     db.collection("envios").onSnapshot(function(snap){
       var l = [];
       (snap && snap.docs || []).forEach(function(d){ var e = cbEnvioValido(d.id, d.data()); if(e) l.push(e); });
-      B.envios = l; B.listo = true; B.error = ""; cbRedibujar();
+      B.envios = l; B.listo = true; B.error = ""; cbLimpiarProcesados(l); cbRedibujar();
     }, function(err){ B.error = "Se perdió la conexión con la base compartida"+(err && err.code ? " ("+err.code+")" : "")+". Recargá la página."; cbRedibujar(); });
     cbRedibujar();
   }, function(){ B.estado = "local"; cbRedibujar(); });
 }
-function cbRedibujar(){ if(STATE.view==="modulo3") renderModulo3(); else if(STATE.view==="prestamos") renderPrestamos(); else if(STATE.view==="liquidaciones") renderLiquidaciones(); else if(STATE.view==="reembolsos") renderReembolsos(); }
+function cbRedibujar(){
+  var v = STATE.view;
+  if(v==="modulo3") renderModulo3(); else if(v==="prestamos") renderPrestamos(); else if(v==="liquidaciones") renderLiquidaciones(); else if(v==="reembolsos") renderReembolsos();
+  else if(v==="compras") renderCompras(); else if(v==="planillas") renderPlanillas(); else if(v==="modulo4") renderPagosMod4();
+}
+// Lo que la tarea ya leyó (`procesado`) vive en `bandeja` o en `planillas`: el envío y sus trozos se borran.
+var CB_BORRANDO = {};
+function cbLimpiarProcesados(envios){
+  var B = CB_BASE;
+  envios.forEach(function(e){
+    if(!CB_POR_LEER[e.casilla] || !e.procesado || CB_BORRANDO[e.id]) return;
+    CB_BORRANDO[e.id] = true;
+    B.db.doc("envios/"+e.id).delete().then(function(){ return cbBorrarPartes(e.id, e.partes); }, function(){ delete CB_BORRANDO[e.id]; });
+  });
+}
 function cbId(){
   var r = ""; for(var i=0;i<10;i++) r += "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random()*36)];
   return Date.now().toString(36)+"-"+r;
@@ -11292,81 +11323,185 @@ function renderReembolsos(){ return renderBuzonPdf(BZ_REEMBOLSOS); }
 function renderPrestamos(){ return renderBuzonPdf(BZ_PRESTAMOS); }
 function renderLiquidaciones(){ return renderBuzonPdf(BZ_LIQUIDACIONES); }
 function renderBuzonPdf(cfg){
-  var m = STATE[cfg.estado] = STATE[cfg.estado] || { empresa:"", nota:"", archivo:"", bytes:null, error:"", ok:"", enviando:false }, B = CB_BASE, P = cfg.pre;
+  var B = CB_BASE, P = cfg.pre;
+  var sub = cfg.sub = cfg.sub || { estado:cfg.estado, pre:P, casilla:cfg.casilla, subir:cfg.subir, notaPh:cfg.notaPh,
+    tipos:cfg.otros ? ["pdf","xlsx","xls","jpg","png"] : ["pdf"], guardar:bzGuardarEnBuzon(cfg.casilla) };
   var redibujar = function(){ renderBuzonPdf(cfg); };
-  if(!m.de) m.de = cbTexto(leerPrefs().conciliacionDe, 60);
   cbIniciarBase();
   var crumb = '<div class="crumb"><button id="backBtnP">← Menú</button><span>/</span>'+(cfg.crumb ? '<span>'+esc(cfg.crumb)+'</span><span>/</span>' : '')+'<span>'+esc(cfg.titulo)+'</span></div>';
   var fin = function(h){ app.innerHTML = headerHtml() + crumb + h; document.getElementById("backBtnP").onclick = function(){ STATE.view="menu"; render(); }; };
   if(B.estado==="local") return fin('<div class="stage"><h3><span class="tag">'+cfg.tag+'</span> Solo dentro de claude.ai</h3><p class="desc">'+cfg.base+' se guardan en la base compartida de la página, que existe solo dentro de claude.ai.</p></div>');
   if(!B.listo) return fin('<div class="stage"><h3><span class="tag">'+cfg.tag+'</span> Conectando con la base compartida…</h3><p class="desc">'+esc(B.error || "Un momento.")+'</p></div>');
-  var empresas = {}; B.envios.forEach(function(e){ empresas[e.empresa] = 1; });
   var grupos = prAgrupar(B.envios, cfg.casilla);
   var h = '<div class="stage"><h3><span class="tag">'+cfg.tag+'</span> '+esc(cfg.titulo)+'</h3>' +
-    '<p class="desc">'+esc(cfg.desc)+'</p>' +
-    (m.error ? '<div class="pp-error">'+esc(m.error)+'</div>' : '') +
-    (m.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(m.ok)+'</div>' : '') +
-    '<div class="pp-filtros"><label class="btn-export" style="cursor:pointer">'+(m.archivo ? (cfg.otros ? 'Cambiar archivo' : 'Cambiar PDF') : esc(cfg.subir))+'<input type="file" id="'+P+'File" accept="'+(cfg.otros ? '.pdf,.xlsx,.xls,.jpg,.jpeg,.png' : '.pdf,application/pdf')+'" style="display:none"></label>' +
-      (m.archivo ? '<span class="cg-note" style="align-self:center">'+esc(m.archivo)+' · '+cbTamTexto(m.bytes ? m.bytes.length : 0)+'</span>' : '') + '</div>' +
-    (m.archivo ? '<div class="pp-filtros"><input class="cg-inp" id="'+P+'Empresa" list="'+P+'Empresas" placeholder="Empresa (ej. PANAFRUIT)" value="'+esc(m.empresa)+'">' +
-      '<datalist id="'+P+'Empresas">'+Object.keys(empresas).sort().map(function(e){ return '<option value="'+esc(e)+'">'; }).join("")+'</datalist>' +
-      '<input class="cg-inp" id="'+P+'Nota" placeholder="'+esc(cfg.notaPh)+'" value="'+esc(m.nota)+'">' +
-      '<input class="cg-inp" id="'+P+'De" placeholder="Tu nombre" value="'+esc(m.de)+'" style="flex:0 1 200px;min-width:150px">' +
-      '<button class="btn-run" id="'+P+'Enviar"'+(m.enviando?' disabled':'')+'>'+(m.enviando?'Guardando…':'Guardar')+'</button></div>' : '') +
+    '<p class="desc">'+esc(cfg.desc)+'</p>' + bzSubirHtml(sub, bzEmpresas()) +
     '</div><div class="stage"><h3><span class="tag">RECIBIDOS</span> Por empresa</h3>' +
     (grupos.length ? '' : '<div class="empty-skip">Todavía no llegó ninguno.</div>') +
     grupos.map(function(g){
       return '<div style="border-top:1px solid var(--line);padding:12px 0"><b>'+esc(g.empresa)+'</b> <span class="cg-note">· '+g.docs.length+' '+(g.docs.length===1?cfg.uno:cfg.varios)+'</span>' +
-        '<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:8px"><tbody>' +
-        g.docs.map(function(e){
-          var comp = arcCompartidoTexto(arcCompartido(e.recibido, e.ts));
-          return '<tr><td><b>'+esc(cfg.otros ? e.nombre : e.nombre.replace(/\.pdf$/i, ""))+'</b><div class="cg-note">'+cbTamTexto(e.tam)+(e.de?' · de '+esc(e.de):'')+(comp?' · '+esc(comp):'')+'</div>'+(e.nota?'<div class="cg-note">'+esc(e.nota)+'</div>':'')+'</td>' +
-            '<td style="white-space:nowrap;text-align:right"><button class="btn-export '+P+'-bajar" data-id="'+esc(e.id)+'">Descargar</button> <button class="btn-export '+P+'-quitar" data-id="'+esc(e.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
-        }).join("") + '</tbody></table></div></div>';
+        '<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:8px"><tbody>' + bzFilasHtml(g.docs, P, false) + '</tbody></table></div></div>';
     }).join("") + '</div>';
   fin(h);
-  function porId(id){ return B.envios.filter(function(e){ return e.id===id; })[0]; }
+  bzSubirBind(sub, redibujar);
+  bzBindLista(P);
+}
+
+/* ---- Subir desde cualquier módulo (Diba, 29-dic-2026: «todos los modulos deben permitir subir los documentos») ----
+   Un usuario invitado no veía cómo subir una factura: «Elegir fotos» solo aparece si la página puede usar Claude
+   con la cuenta de quien la abre, y Facturas de compra, Planillas y los estados de proveedores no tenían botón.
+   La pieza «Subir» es la misma en todos los buzones (`bzSubirHtml` / `bzSubirBind`): el archivo, la empresa, una
+   nota y quién lo sube; el tipo se reconoce por los primeros bytes (`bzTipoArchivo`), no por el nombre.
+   - Lo que hay que LEER (una factura, una planilla) va al buzón con su casilla de `CB_POR_LEER` y lo lee la tarea
+     de WhatsApp en su próxima corrida (paso b6 de las instrucciones v20), como si hubiera llegado por el chat: la
+     factura a `bandeja` y la planilla a `planillas`. La tarea anota en el envío `procesado` (dónde quedó) y la
+     página lo borra: lo leído ya vive en otra colección. Mientras tanto se ve como «por leer» en su módulo y NO
+     baja a la PC — bajaría dos veces, una como envío y otra como factura o planilla.
+   - Lo que no hay que leer va directo a su colección (estados de proveedores, préstamos, liquidaciones…). */
+function bzEstado(cfg){
+  var m = STATE[cfg.estado] = STATE[cfg.estado] || { empresa:"", nota:"", archivo:"", bytes:null, error:"", ok:"", enviando:false };
+  if(!m.extra) m.extra = {};
+  if(!m.de) m.de = cbTexto(leerPrefs().conciliacionDe, 60);
+  return m;
+}
+var BZ_TIPOS_TEXTO = { pdf:"un PDF", xlsx:"un Excel (.xlsx o .xls)", xls:"un Excel (.xlsx o .xls)", jpg:"una foto (JPG o PNG)", png:"una foto (JPG o PNG)" };
+function bzTiposTexto(tipos){
+  var l = [];
+  (tipos||[]).forEach(function(t){ var x = BZ_TIPOS_TEXTO[t]; if(x && l.indexOf(x)===-1) l.push(x); });
+  return l.length<2 ? (l[0]||"") : l.slice(0, -1).join(", ")+" o "+l[l.length-1];
+}
+function bzAccept(tipos){ return (tipos||[]).map(function(t){ return t==="jpg" ? ".jpg,.jpeg" : "."+t; }).join(","); }
+// El motivo de una escritura rechazada, en palabras: el que más se ve es el de una cuenta sin permiso.
+function bzErrorTexto(e){
+  if(e && e.code==="quota_exceeded") return "la base está llena: pedile a Diba que baje a la PC lo que ya está";
+  if(e && (e.code==="invalid_argument" || e.code==="permission_denied")) return "tu cuenta no tiene permiso para escribir en esta página (pedile a Diba acceso de colaborador)";
+  return e && (e.message||e.code) || "error";
+}
+function bzSubirHtml(cfg, empresas){
+  var m = bzEstado(cfg), P = cfg.pre;
+  return (m.error ? '<div class="pp-error">'+esc(m.error)+'</div>' : '') +
+    (m.ok ? '<div class="cg-note" style="color:var(--brand-dark);font-weight:800">✓ '+esc(m.ok)+'</div>' : '') +
+    '<div class="pp-filtros"><label class="btn-export" style="cursor:pointer">'+(m.archivo ? 'Cambiar archivo' : esc(cfg.subir)) +
+      '<input type="file" id="'+P+'File" accept="'+bzAccept(cfg.tipos)+'" style="display:none"></label>' +
+      (m.archivo ? '<span class="cg-note" style="align-self:center">'+esc(m.archivo)+' · '+cbTamTexto(m.bytes ? m.bytes.length : 0)+'</span>' : '') + '</div>' +
+    (m.archivo ? '<div class="pp-filtros"><input class="cg-inp" id="'+P+'Empresa" list="'+P+'Empresas" placeholder="'+(cfg.empresaOpcional ? 'Empresa (si el documento no la dice)' : 'Empresa (ej. PANAFRUIT)')+'" value="'+esc(m.empresa)+'">' +
+      '<datalist id="'+P+'Empresas">'+(empresas||[]).map(function(e){ return '<option value="'+esc(e)+'">'; }).join("")+'</datalist>' +
+      (cfg.campos||[]).map(function(c){
+        return '<input class="cg-inp" id="'+P+'_'+c.k+'" placeholder="'+esc(c.ph)+'"'+(c.tipo ? ' type="'+c.tipo+'"' : '')+' value="'+esc(m.extra[c.k]||"")+'"'+(c.ancho ? ' style="flex:0 1 '+c.ancho+'"' : '')+'>';
+      }).join("") +
+      '<input class="cg-inp" id="'+P+'Nota" placeholder="'+esc(cfg.notaPh)+'" value="'+esc(m.nota)+'">' +
+      '<input class="cg-inp" id="'+P+'De" placeholder="Tu nombre" value="'+esc(m.de)+'" style="flex:0 1 200px;min-width:150px">' +
+      '<button class="btn-run" id="'+P+'Enviar"'+(m.enviando?' disabled':'')+'>'+(m.enviando?'Guardando…':'Guardar')+'</button></div>' : '');
+}
+// cfg.guardar({empresa, nota, de, nombre, tipo, extra}, bytes) → promesa; cfg.validar(datos) → texto del error o "".
+function bzSubirBind(cfg, redibujar){
+  var m = bzEstado(cfg), P = cfg.pre;
   var inp = document.getElementById(P+"File");
   if(inp) inp.addEventListener("change", function(ev){
     var file = ev.target.files && ev.target.files[0]; if(!file) return;
     if(file.size>CB_MAX_BYTES){ m.error = "El archivo pesa "+cbTamTexto(file.size)+": el tope es "+cbTamTexto(CB_MAX_BYTES)+"."; redibujar(); return; }
     var rd = new FileReader();
     rd.onload = function(x){
-      var u8 = new Uint8Array(x.target.result);
-      var tipo = bzTipoArchivo(u8);
-      if(cfg.otros ? !tipo : tipo!=="pdf"){ m.error = cfg.otros ? "Tiene que ser un PDF, un Excel (.xlsx o .xls) o una foto (JPG o PNG)." : "Tiene que ser un PDF."; redibujar(); return; }
-      m.archivo = file.name; m.bytes = u8; m.error = ""; m.ok = ""; redibujar();
+      var u8 = new Uint8Array(x.target.result), tipo = bzTipoArchivo(u8);
+      if(cfg.tipos.indexOf(tipo)===-1){ m.error = "Tiene que ser "+bzTiposTexto(cfg.tipos)+"."; redibujar(); return; }
+      m.archivo = file.name; m.bytes = u8; m.tipo = tipo; m.error = ""; m.ok = ""; redibujar();
     };
     rd.readAsArrayBuffer(file);
   });
-  [[P+"Empresa","empresa"],[P+"Nota","nota"]].forEach(function(p){ var el = document.getElementById(p[0]); if(el) el.addEventListener("change", function(){ m[p[1]] = el.value; }); });
+  function leer(){
+    var v = function(id){ var el = document.getElementById(id); return el ? el.value : null; };
+    if(v(P+"Empresa")!==null) m.empresa = v(P+"Empresa");
+    if(v(P+"Nota")!==null) m.nota = v(P+"Nota");
+    (cfg.campos||[]).forEach(function(c){ var x = v(P+"_"+c.k); if(x!==null) m.extra[c.k] = x; });
+  }
+  [P+"Empresa", P+"Nota"].concat((cfg.campos||[]).map(function(c){ return P+"_"+c.k; })).forEach(function(id){
+    var el = document.getElementById(id); if(el) el.addEventListener("change", leer);
+  });
   var de = document.getElementById(P+"De");
   if(de) de.addEventListener("change", function(){ m.de = cbTexto(de.value, 60); guardarPref("conciliacionDe", m.de); });
   var env = document.getElementById(P+"Enviar");
   if(env) env.onclick = function(){
-    m.empresa = document.getElementById(P+"Empresa").value; m.nota = document.getElementById(P+"Nota").value;
-    var empresa = cbEmpresa(m.empresa);
-    if(!empresa){ m.error = "Escribí de qué empresa es."; redibujar(); return; }
-    var hoy = new Date(), mes = hoy.getFullYear()+"-"+("0"+(hoy.getMonth()+1)).slice(-2), nombre = cbTexto(m.archivo, 120);
+    leer();
+    var d = { empresa:cbEmpresa(m.empresa), nota:cbTexto(m.nota, 200), de:cbTexto(m.de, 60), nombre:cbTexto(m.archivo, 120),
+              tipo:m.tipo || bzTipoArchivo(m.bytes), extra:Object.assign({}, m.extra) };
+    if(!m.bytes){ m.error = "Elegí el archivo."; redibujar(); return; }
+    if(!d.empresa && !cfg.empresaOpcional){ m.error = "Escribí de qué empresa es."; redibujar(); return; }
+    var mal = cfg.validar ? cfg.validar(d) : "";
+    if(mal){ m.error = mal; redibujar(); return; }
     m.enviando = true; m.error = ""; redibujar();
-    cbGuardarEnvio(cbId(), m.bytes, { empresa:empresa, mes:mes, casilla:cfg.casilla, nombre:nombre, de:cbTexto(m.de, 60), nota:cbTexto(m.nota, 200) }).then(function(){
-      m.ok = "Guardado: "+nombre+" de "+empresa+"."; m.archivo = ""; m.bytes = null; m.nota = "";
-    }, function(e){ m.error = "No se pudo guardar: "+(e && (e.message||e.code) || "error")+"."; }).then(function(){ m.enviando = false; redibujar(); });
+    Promise.resolve().then(function(){ return cfg.guardar(d, m.bytes); }).then(function(){
+      m.ok = cfg.okTexto ? cfg.okTexto(d) : "Guardado: "+d.nombre+(d.empresa ? " de "+d.empresa : "")+".";
+      m.archivo = ""; m.bytes = null; m.tipo = ""; m.nota = ""; m.extra = {};
+    }, function(e){ m.error = "No se pudo guardar: "+bzErrorTexto(e)+"."; }).then(function(){ m.enviando = false; redibujar(); });
   };
-  app.querySelectorAll("."+P+"-bajar").forEach(function(b){
+}
+// Al buzón, con la casilla del módulo. El mes es el de hoy: estos no van al conciliador.
+function bzGuardarEnBuzon(casilla){
+  return function(d, u8){
+    var hoy = new Date(), mes = hoy.getFullYear()+"-"+("0"+(hoy.getMonth()+1)).slice(-2);
+    return cbGuardarEnvio(cbId(), u8, { empresa:d.empresa, mes:mes, casilla:casilla, nombre:d.nombre, de:d.de, nota:d.nota });
+  };
+}
+// Las filas de una lista de envíos, con «Descargar» y «✕» (`bzBindLista` les da vida).
+function bzFilasHtml(envios, P, conEmpresa){
+  return envios.map(function(e){
+    var comp = arcCompartidoTexto(arcCompartido(e.recibido, e.ts));
+    return '<tr><td><b>'+esc(e.nombre)+'</b><div class="cg-note">'+(conEmpresa && e.empresa ? esc(e.empresa)+' · ' : '')+cbTamTexto(e.tam)+(e.de?' · de '+esc(e.de):'')+(comp?' · '+esc(comp):'')+'</div>' +
+      (e.nota?'<div class="cg-note">'+esc(e.nota)+'</div>':'')+'</td>' +
+      '<td style="white-space:nowrap;text-align:right"><button class="btn-export '+P+'-bajar" data-id="'+esc(e.id)+'">Descargar</button> <button class="btn-export '+P+'-quitar" data-id="'+esc(e.id)+'" title="Quitar para todo el equipo">✕</button></td></tr>';
+  }).join("");
+}
+function bzBindLista(P){
+  var B = CB_BASE, raiz = typeof app!=="undefined" && app ? app : document;
+  function porId(id){ return B.envios.filter(function(e){ return e.id===id; })[0]; }
+  raiz.querySelectorAll("."+P+"-bajar").forEach(function(b){
     b.onclick = function(){
       var e = porId(b.getAttribute("data-id")); if(!e) return;
       cbTraer(e).then(function(u8){ return guardarArchivo(e.nombre, u8, bzMimeDe(e.nombre)); },
         function(x){ avisar("No se pudo traer «"+e.nombre+"»: "+(x && x.message || "error")+"."); });
     };
   });
-  app.querySelectorAll("."+P+"-quitar").forEach(function(b){
+  raiz.querySelectorAll("."+P+"-quitar").forEach(function(b){
     b.onclick = function(){
       var e = porId(b.getAttribute("data-id")); if(!e) return;
-      confirmar("¿Quitar «"+e.nombre+"» de "+e.empresa+" para todo el equipo? Si todavía no se bajó a la PC, se pierde.").then(function(ok){ if(ok) cbQuitar(e); });
+      confirmar("¿Quitar «"+e.nombre+"»"+(e.empresa ? " de "+e.empresa : "")+" para todo el equipo? Si todavía no se bajó a la PC, se pierde.").then(function(ok){ if(ok) cbQuitar(e); });
     };
   });
 }
+// Los subidos de una casilla de `CB_POR_LEER` que la tarea todavía no leyó.
+function bzPorLeer(casilla){
+  return CB_BASE.envios.filter(function(e){ return e.casilla===casilla && !e.procesado; }).sort(function(a, b){ return b.ts-a.ts; });
+}
+/* La sección «Subir» de un módulo cuyo documento lee la tarea (Facturas de compra, Plantilla de pagos STG,
+   Planillas). Vacía fuera de claude.ai o mientras la base no llegó: ahí no hay dónde guardar. */
+function bzPorLeerHtml(cfg, titulo, desc){
+  if(CB_BASE.estado==="local" || !CB_BASE.listo) return "";
+  var l = bzPorLeer(cfg.casilla);
+  return '<div class="stage"><h3><span class="tag">SUBIR</span> '+esc(titulo)+'</h3><p class="desc">'+esc(desc)+'</p>' +
+    bzSubirHtml(cfg, bzEmpresas()) +
+    (l.length ? '<div class="cg-note" style="margin-top:10px"><b>Por leer ('+l.length+')</b> · la tarea de WhatsApp las lee en su próxima corrida, cada hora, y aparecen como las que llegan por el chat.</div>' +
+      '<div style="overflow-x:auto"><table class="cg-table" style="width:100%;margin-top:6px"><tbody>'+bzFilasHtml(l, cfg.pre, true)+'</tbody></table></div>' : '') +
+    '</div>';
+}
+function bzPorLeerBind(cfg, redibujar){
+  if(CB_BASE.estado==="local" || !CB_BASE.listo) return;
+  bzSubirBind(cfg, redibujar);
+  bzBindLista(cfg.pre);
+}
+// Las empresas para el desplegable: las de la plantilla madre de pagos y las que ya mandaron algo al buzón.
+function bzEmpresas(){
+  var l = [];
+  function sumar(e){ e = cbEmpresa(e); if(e && l.indexOf(e)===-1) l.push(e); }
+  ((STATE.mod4 && STATE.mod4.plantilla && STATE.mod4.plantilla.empresas) || []).forEach(sumar);
+  CB_BASE.envios.forEach(function(e){ sumar(e.empresa); });
+  return l.sort();
+}
+var BZ_FACT_COMPRA = { casilla:"factCompra", estado:"subCompra", pre:"sc", subir:"Subir una factura (foto o PDF)", tipos:["jpg","png","pdf"],
+  empresaOpcional:true, notaPh:"Nota (ej. centro de costo)" };
+var BZ_FACT_PAGO = { casilla:"factPago", estado:"subPago", pre:"sf", subir:"Subir una factura para pago (foto o PDF)", tipos:["jpg","png","pdf"],
+  empresaOpcional:true, notaPh:"Nota (ej. «para el pago de…»)" };
+var BZ_PLANILLA = { casilla:"planPdf", estado:"subPlan", pre:"sp", subir:"Subir una planilla (PDF)", tipos:["pdf"],
+  empresaOpcional:true, notaPh:"Nota (ej. 2ª quincena de diciembre)" };
+[BZ_FACT_COMPRA, BZ_FACT_PAGO, BZ_PLANILLA].forEach(function(c){ c.guardar = bzGuardarEnBuzon(c.casilla); c.okTexto = function(d){ return "Subida: "+d.nombre+". La tarea la lee en su próxima corrida."; }; });
 
 /* ---- Estados de cuenta de proveedores (Diba, 2-dic-2026) ----
    El equipo manda al WhatsApp de la oficina los estados de cuenta de los PROVEEDORES (lo que el proveedor dice
@@ -11551,6 +11686,34 @@ function epGuardarEdicion(e, campos){
     fecha:campos.fecha||"", saldo:saldo ? Math.round(s*100)/100 : null, editado:Date.now() })
     .then(function(){ STATE.mod6.editando = ""; epRedibujar(); }, function(x){ avisar("No se pudo guardar: "+(x && (x.message||x.code) || "error")+"."); });
 }
+/* Subir un estado desde la página (Diba, 29-dic-2026: «todos los modulos deben permitir subir los documentos»).
+   Va directo a `estprov`, sin pasar por la tarea: proveedor y empresa los escribe quien lo sube, igual que en
+   «Editar». Primero los trozos y al final el documento, para que nadie vea uno a medias. */
+var EP_SUBIR = { estado:"subEp", pre:"se", subir:"Subir un estado de cuenta (PDF, Excel o foto)", tipos:["pdf","xlsx","xls","jpg","png"],
+  notaPh:"Nota", campos:[{ k:"proveedor", ph:"Proveedor" }, { k:"fecha", ph:"Fecha de corte", tipo:"date", ancho:"170px" }, { k:"saldo", ph:"Saldo (si lo dice)", ancho:"150px" }],
+  validar:function(d){
+    if(!cbTexto(d.extra.proveedor, 80)) return "Escribí el proveedor.";
+    if(d.extra.fecha && !epFechaValida(d.extra.fecha)) return "La fecha de corte no es válida.";
+    if(String(d.extra.saldo||"").trim() && epSaldoDeTexto(d.extra.saldo)===null) return "El saldo no es un número: «"+d.extra.saldo+"».";
+    return "";
+  },
+  guardar:function(d, u8){ return epSubir(d, u8); } };
+function epSubir(d, u8){
+  var db = EP_BASE.db, id = cbId(), saldo = String(d.extra.saldo||"").trim();
+  return Promise.all([cbHuella(u8), cbComprimir(u8)]).then(function(r){
+    var partes = cbPartir(cbABase64(r[1].datos)), i = 0;
+    function sig(){ if(i>=partes.length) return Promise.resolve(); var n = i++; return db.doc("epartes/"+id+"-"+n).set({ estado:id, n:n, b64:partes[n] }).then(sig); }
+    return sig().then(function(){
+      return db.doc("estprov/"+id).set({ proveedor:cbTexto(d.extra.proveedor, 80).toUpperCase(), cliente:"", empresa:d.empresa,
+        fecha:epFechaValida(d.extra.fecha) ? d.extra.fecha : "", saldo:saldo ? Math.round(epSaldoDeTexto(saldo)*100)/100 : null, dudas:[],
+        tipo:d.tipo, nombre:d.nombre, tam:u8.length, partes:partes.length, gz:r[1].gz, sha:r[0], de:d.de, recibido:"", nota:d.nota, ts:Date.now() });
+    });
+  }).catch(function(e){
+    var i = 0; function borrar(){ if(i>=200) return Promise.resolve(); var k = i++; return db.doc("epartes/"+id+"-"+k).delete().then(borrar, function(){}); }
+    borrar();
+    throw e;
+  });
+}
 function epQuitar(e){
   var B = EP_BASE, i = 0;
   function sig(){ if(i>=e.partes) return Promise.resolve(); var k = i++; return B.db.doc("epartes/"+e.id+"-"+k).delete().then(sig, sig); }
@@ -11569,7 +11732,8 @@ function renderModulo6(){
   var grupos = epAgrupar(B.lista, B.empresas);
   var nuevosTodos = B.lista.filter(function(e){ return !e.bajado; }).length;
   var intro = '<div class="stage"><h3><span class="tag">PROVEEDORES</span> Estados de cuenta recibidos</h3>' +
-    '<p class="desc">Llegan solos desde el WhatsApp de la oficina (Excel o PDF). El ZIP trae una carpeta por empresa, sacada del encabezado del estado, y adentro una por proveedor: descomprimilo en tu carpeta de estados de cuenta. Lo leído del documento (proveedor, fecha de corte y saldo) se puede corregir con «Editar».</p>' +
+    '<p class="desc">Llegan solos desde el WhatsApp de la oficina, o se suben acá (Excel, PDF o foto). El ZIP trae una carpeta por empresa, sacada del encabezado del estado, y adentro una por proveedor: descomprimilo en tu carpeta de estados de cuenta. Lo leído del documento (proveedor, fecha de corte y saldo) se puede corregir con «Editar».</p>' +
+    bzSubirHtml(EP_SUBIR, B.empresas) +
     (grupos.length ? '' : '<div class="empty-skip">Todavía no llegó ninguno.</div>') +
     (grupos.length ? '<div class="pp-acciones">' +
       (nuevosTodos && nuevosTodos<B.lista.length ? '<button class="btn-export ep-zip-todo" data-nuevos="1"'+(m.bajando?' disabled':'')+'>Todo lo nuevo ('+nuevosTodos+')</button> ' : '') +
@@ -11608,6 +11772,7 @@ function renderModulo6(){
   app.innerHTML = headerHtml() + crumb + (B.error ? '<div class="pp-error">'+esc(B.error)+'</div>' : '') + intro + cuerpo +
     '<datalist id="epEmpresas">'+B.empresas.map(function(e){ return '<option value="'+esc(e)+'">'; }).join("")+'</datalist>';
   document.getElementById("backBtn6").onclick = function(){ STATE.view="menu"; render(); };
+  bzSubirBind(EP_SUBIR, epRedibujar);
   function porId(id){ return B.lista.filter(function(e){ return e.id===id; })[0]; }
   app.querySelectorAll(".ep-zip").forEach(function(b){
     b.onclick = function(){ var g = grupos[parseInt(b.getAttribute("data-g"),10)]; if(g && !m.bajando) epBajarZip(g.empresa, g.estados, b.getAttribute("data-nuevos")==="1"); };
@@ -12031,6 +12196,8 @@ function arcInventario(c, empresas){
     add({ clave:"estprov-"+e.id, carpeta:"ESTADOS DE CUENTA", empresa:epEmpresaDe(e, empresas), base:r.replace(/\.[^.]+$/, ""), ext:e.tipo, bajado:!!e.bajado, compartido:arcCompartido(e.recibido, e.ts),
           fuente:{ tipo:"trozos", col:"epartes", campo:"estado", e:e }, borrar:{ docs:["estprov/"+e.id], trozos:{ col:"epartes", id:e.id, n:e.partes } } }); });
   (c.envios||[]).map(function(d){ return cbEnvioValido(d.id, d.data); }).filter(Boolean).forEach(function(e){
+    // Lo subido para que lo lea la tarea baja a la PC después, como factura o planilla: acá bajaría dos veces.
+    if(CB_POR_LEER[e.casilla]) return;
     var m = /\.([a-z0-9]{2,4})$/i.exec(e.nombre), ext = m ? m[1].toLowerCase() : "xlsx";
     if(e.casilla==="prestPdf" || e.casilla==="liqPdf" || e.casilla==="reembSal"){
       var comp = arcCompartido(e.recibido, e.ts), carp = e.casilla==="liqPdf" ? "LIQUIDACIONES" : e.casilla==="reembSal" ? "REEMBOLSO DE SALARIOS" : "PRESTAMOS";

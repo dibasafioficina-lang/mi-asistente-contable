@@ -6780,6 +6780,68 @@ testAsync("avisos de WhatsApp: la vista lista lo pendiente y «Atendido» escrib
   eq(/1 aviso de WhatsApp sin atender/.test(avBotonHtml()), true);
   delete global.claude; AV.iniciada = false; AV.db = null; AV.docs = []; AV.listo = false; STATE.view = "menu";
 });
+// Pedido de Diba (29-dic-2026): «todos los modulos deben permitir subir los documentos». Un invitado no veía cómo
+// subir una factura (la lectura de fotos depende del permiso de Claude de cada cuenta) y Facturas de compra,
+// Planillas y los estados de proveedores no tenían botón.
+const cbBaseCon = db => Object.assign(CB_BASE, { iniciada:true, estado:"compartida", db, envios:[], listo:true, error:"" });
+const cbBaseFuera = () => Object.assign(CB_BASE, { iniciada:false, estado:"", db:null, envios:[], listo:false, error:"" });
+test("subir: lo que lee la tarea puede llegar sin empresa; un estado bancario no", () => {
+  const base = { mes:"2026-12", nombre:"factura.jpg", tam:10, partes:1 };
+  const e = cbEnvioValido("abc123-x", Object.assign({ casilla:"factCompra", procesado:"bandeja/pg-abc123-x" }, base));
+  eq(e.empresa, ""); eq(e.procesado, "bandeja/pg-abc123-x");
+  eq(cbEnvioValido("abc123-x", Object.assign({ casilla:"estBanistmo" }, base)), null, "el estado bancario sigue exigiendo empresa");
+  eq(cbEnvioValido("abc123-x", Object.assign({ casilla:"liqPdf", empresa:"NATURAL", procesado:"x" }, base)).procesado, "", "procesado solo vale para lo que lee la tarea");
+  eq(bzTiposTexto(["jpg","png","pdf"]), "una foto (JPG o PNG) o un PDF");
+  eq(bzTiposTexto(["pdf","xlsx","xls","jpg","png"]), "un PDF, un Excel (.xlsx o .xls) o una foto (JPG o PNG)");
+  eq(bzTiposTexto(["pdf"]), "un PDF");
+});
+test("subir: lo que espera a la tarea no baja a la PC (bajaría dos veces)", () => {
+  const env = (id, casilla, empresa) => ({ id, data:{ casilla, empresa, mes:"2026-12", nombre:"x.pdf", tam:10, partes:1, ts:1 } });
+  const it = arcInventario({ envios:[env("aaaaaa-1", "planPdf", ""), env("aaaaaa-2", "factCompra", "BLVD"), env("aaaaaa-3", "liqPdf", "NATURAL")] }, ["BLVD"]);
+  eq(it.map(x => x.clave).join(), "envios-aaaaaa-3");
+});
+testAsync("subir: la factura va al buzón con su casilla, y lo que la tarea ya leyó se borra con sus trozos", async () => {
+  const F = baseFalsa({});
+  cbBaseCon(F.db);
+  await BZ_FACT_COMPRA.guardar({ empresa:"", nota:"centro de costo 4", de:"Ana", nombre:"fact 123.jpg" }, new Uint8Array([0xff,0xd8,0xff,1,2,3]));
+  const ids = [...F.docs.keys()];
+  const envio = ids.filter(k => k.startsWith("envios/"));
+  eq(envio.length, 1); eq(ids.filter(k => k.startsWith("partes/")).length, 1);
+  const d = F.docs.get(envio[0]);
+  eq(d.casilla, "factCompra"); eq(d.empresa, ""); eq(d.de, "Ana"); eq(d.nota, "centro de costo 4");
+  eq(F.escrituras.indexOf("set " + envio[0]) > F.escrituras.findIndex(x => x.startsWith("set partes/")), true, "primero los trozos");
+  const id = envio[0].split("/")[1];
+  CB_BASE.envios = [cbEnvioValido(id, d)];
+  eq(bzPorLeer("factCompra").length, 1);
+  const h = bzPorLeerHtml(BZ_FACT_COMPRA, "Subir una factura de compra", "x");
+  eq(/Subir una factura \(foto o PDF\)/.test(h), true); eq(/Por leer \(1\)/.test(h), true); eq(/fact 123\.jpg/.test(h), true);
+  const leida = cbEnvioValido(id, Object.assign({}, d, { procesado:"bandeja/pg-" + id }));
+  eq(bzPorLeer("factCompra").length, 1);
+  cbLimpiarProcesados([leida]); await ppTic();
+  eq(F.docs.has(envio[0]), false); eq([...F.docs.keys()].some(k => k.startsWith("partes/")), false);
+  cbBaseFuera(); CB_BORRANDO = {};
+});
+test("subir: fuera de claude.ai o sin base no se ofrece (no hay dónde guardar)", () => {
+  Object.assign(CB_BASE, { iniciada:true, estado:"local", listo:false, envios:[] });
+  eq(bzPorLeerHtml(BZ_PLANILLA, "Subir una planilla", "x"), "");
+  cbBaseFuera();
+});
+testAsync("subir: un estado de proveedor va directo, con lo que escribe quien lo sube", async () => {
+  const F = baseFalsa({});
+  Object.assign(EP_BASE, { db:F.db });
+  eq(EP_SUBIR.validar({ extra:{ proveedor:"" } }), "Escribí el proveedor.");
+  eq(EP_SUBIR.validar({ extra:{ proveedor:"Ultramedic", saldo:"mil" } }), "El saldo no es un número: «mil».");
+  eq(EP_SUBIR.validar({ extra:{ proveedor:"Ultramedic", saldo:"1,234.50", fecha:"2026-12-15" } }), "");
+  await EP_SUBIR.guardar({ empresa:"SOLDEMI", nota:"", de:"Ana", nombre:"estado.pdf", tipo:"pdf", extra:{ proveedor:"Ultramedic", saldo:"1,234.50", fecha:"2026-12-15" } },
+    new Uint8Array([0x25,0x50,0x44,0x46,1,2]));
+  const k = [...F.docs.keys()].filter(x => x.startsWith("estprov/"))[0];
+  const e = epValido(k.split("/")[1], F.docs.get(k));
+  eq(e.proveedor, "ULTRAMEDIC"); eq(e.empresa, "SOLDEMI"); eq(e.saldo, 1234.5); eq(e.fecha, "2026-12-15"); eq(e.tipo, "pdf"); eq(e.de, "Ana");
+  const t = F.docs.get("epartes/" + e.id + "-0");
+  eq(t.estado, e.id); eq(e.partes, 1); eq(e.tam, 6); eq(/^[0-9a-f]{64}$/.test(e.sha), true);
+  eq(F.escrituras.indexOf("set " + k) > F.escrituras.indexOf("set epartes/" + e.id + "-0"), true, "primero los trozos");
+  Object.assign(EP_BASE, { db:null });
+});
 testAsync("historial de descargas: se anota solo si la descarga se entregó, con los nombres de adentro del ZIP", async () => {
   const esc = [];
   const db = { doc: r => ({ set: d => { esc.push([r, d]); return Promise.resolve(); } }), collection: () => ({ onSnapshot(){} }) };

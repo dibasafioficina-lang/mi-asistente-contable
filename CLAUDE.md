@@ -191,6 +191,19 @@ Pedido de Diba (29-dic-2026): «tienes que reportarme lo que te hablan los conta
 - Lo atendido se borra a los 30 días (`AV_DIAS`); lo pendiente nunca vence.
 - `avisos` entra al respaldo de Supabase (migración `respaldo_coleccion_avisos`, paso 7 de la v19).
 
+### Subir desde la página (todos los módulos)
+
+Pedido de Diba (29-dic-2026: «todos los modulos deben permitir subir los documentos»). Un invitado Editor no veía cómo subir una factura: «Elegir fotos» del módulo 4 solo aparece si la página puede usar Claude con la cuenta de quien la abre (permiso `sample`), y lo esconde sin aviso. Facturas de compra, Planillas y Estados de cuenta de proveedores no tenían botón para nadie.
+
+- **Una sola pieza «Subir»** para todos los buzones (`bzSubirHtml` / `bzSubirBind`): archivo, empresa, nota, quién lo sube y, si el módulo los pide, campos propios (`cfg.campos`). El tipo se reconoce por los primeros bytes (`bzTipoArchivo`). Préstamos, Liquidaciones y Reembolsos (`renderBuzonPdf`) la usan también.
+- **Lo que no hay que leer va directo**: los estados de proveedores a `estprov`/`epartes` (`EP_SUBIR`, `epSubir`), con proveedor obligatorio y fecha de corte y saldo opcionales.
+- **Lo que hay que leer lo lee la tarea**: la factura para pago (módulo 4, solo si la cuenta no tiene lectura de fotos), la de compra y la planilla van al buzón `envios`/`partes` con las casillas `factPago`, `factCompra` y `planPdf` (`CB_POR_LEER`; la empresa puede faltar porque la dice el documento). El paso **4b** de las instrucciones **v20** las lee en cada corrida, como si hubieran llegado por WhatsApp:
+  - la factura a `bandeja/pg-<id>` con `destino` `pagar` o `compra`;
+  - la planilla a `planillas/pg-<id>`;
+  - y anota `procesado` en el envío.
+- **La página borra el envío ya leído** con sus trozos (`cbLimpiarProcesados`): lo leído ya vive en otra colección.
+- Mientras tanto se ve como «Por leer» en su módulo, con Descargar y ✕, y **no baja a la PC** (`arcInventario` lo salta): bajaría dos veces, como envío y como factura o planilla.
+
 ### Facturas de compra (inventario)
 
 Pedido de Diba (11-dic-2026): las facturas que manda el **6229-2026** (Soldemi) son para **registrar la compra en el inventario**, no para pagar. Al principio se distinguían por el número que las mandaba; desde el 17-dic-2026 **todo es registro salvo lo que diga «pago»** (ver abajo) y la lista de números ya no existe.
