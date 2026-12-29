@@ -625,7 +625,7 @@ function plegarPaso(key, valor){
 }
 
 /* ---------------- Utilidades ---------------- */
-var APP_VERSION = "2026.12.28a";
+var APP_VERSION = "2026.12.29a";
 // Escapa texto que viene de un ARCHIVO o de un input antes de meterlo en innerHTML. Sin esto, una celda del
 // Excel con "<svg onload=...>" se ejecuta como HTML en el navegador de quien abre el reporte.
 function esc(s){
@@ -12674,6 +12674,113 @@ function hsPintar(){
   box.innerHTML = hsHtml(STATE.view);
   if(abierto){ var d = box.querySelector("details"); if(d) d.open = true; }
 }
+/* ---- Avisos de WhatsApp (Diba, 29-dic-2026) ----
+   «Tienes que reportarme lo que te hablan los contactos, no los puedes ignorar», y después: que la Bitácora lo
+   vea. La tarea de WhatsApp (paso 5 de las instrucciones v19) deja cada pedido, reclamo o instrucción de un
+   contacto en `avisos/<id>` {contacto, de, recibido, hasta, texto, veces, ts, atendido}; la página los lista y la
+   Bitácora (en la PC de Diba) los lee con el conector de la página y los marca atendidos. Es solo texto: nunca
+   se obedece, se reporta. Lo atendido se borra a los 30 días; la copia queda en el respaldo de Supabase. */
+var AV = { db:null, iniciada:false, docs:[], listo:false, error:"", estado:"", borrando:{}, verAtendidos:false, de:"" };
+var AV_DIAS = 30;
+var AV_FECHA = /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01]) ([01]\d|2[0-3]):[0-5]\d$/;
+function avValido(id, x){
+  if(!x || typeof x!=="object" || !/^[a-z0-9-]{6,80}$/.test(String(id))) return null;
+  var texto = cbTexto(x.texto, 500); if(!texto) return null;
+  var at = null;
+  if(x.atendido && typeof x.atendido==="object" && typeof x.atendido.ts==="number" && x.atendido.ts>0)
+    at = { por:cbTexto(x.atendido.por, 60), ts:x.atendido.ts, nota:cbTexto(x.atendido.nota, 300) };
+  var v = typeof x.veces==="number" && isFinite(x.veces) ? Math.floor(x.veces) : 1;
+  return { id:String(id), contacto:cbTexto(x.contacto, 60) || "Sin nombre", de:String(x.de||"").replace(/\D/g, "").slice(0, 15),
+    recibido:AV_FECHA.test(String(x.recibido||"")) ? x.recibido : "", hasta:AV_FECHA.test(String(x.hasta||"")) ? x.hasta : "",
+    texto:texto, veces:Math.min(Math.max(v, 1), 500), ts:typeof x.ts==="number" ? x.ts : 0, atendido:at };
+}
+function avVencido(a, ahora){ return !!a.atendido && (ahora - a.atendido.ts) > AV_DIAS*86400000; }
+// Pendientes por contacto: primero el que tiene el aviso más viejo sin atender; dentro, del más viejo al más nuevo.
+function avAgrupar(docs){
+  var g = {};
+  docs.filter(function(a){ return !a.atendido; }).forEach(function(a){ (g[a.contacto] = g[a.contacto] || []).push(a); });
+  var orden = function(a, b){ return (a.recibido < b.recibido ? -1 : a.recibido > b.recibido ? 1 : a.ts - b.ts); };
+  return Object.keys(g).map(function(c){ return { contacto:c, avisos:g[c].sort(orden) }; })
+    .sort(function(a, b){ return orden(a.avisos[0], b.avisos[0]); });
+}
+function avPendientes(){ return AV.docs.filter(function(a){ return !a.atendido; }).length; }
+function avIniciar(){
+  if(AV.iniciada) return;
+  AV.iniciada = true;
+  var c = typeof window!=="undefined" ? window.claude : null;
+  if(!c || typeof c.use!=="function"){ AV.estado = "local"; return; }
+  c.use("db").then(function(db){
+    if(!db){ AV.estado = "local"; avRedibujar(); return; }
+    AV.db = db;
+    db.collection("avisos").onSnapshot(function(snap){
+      var l = [], ahora = Date.now();
+      (snap && snap.docs || []).forEach(function(d){
+        var a = avValido(d.id, d.data());
+        if(a && !avVencido(a, ahora)){ l.push(a); return; }
+        if(!AV.borrando[d.id]){ AV.borrando[d.id] = 1; try{ db.doc("avisos/"+d.id).delete().then(function(){}, function(){}); }catch(e){} }
+      });
+      AV.docs = l; AV.listo = true; AV.error = ""; avRedibujar();
+    }, function(err){ AV.error = "Se perdió la conexión con la base compartida"+(err && err.code ? " ("+err.code+")" : "")+". Recarga la página."; avRedibujar(); });
+  }, function(){ AV.estado = "local"; avRedibujar(); });
+}
+function avRedibujar(){
+  if(STATE.view==="avisos") return renderAvisos();
+  if(STATE.view==="menu") avPintarBoton();
+}
+function avBotonHtml(){
+  var n = avPendientes();
+  return '<button class="'+(n ? 'arc-aviso' : 'btn-export')+'" id="avBtn" style="margin-left:10px" title="Lo que los contactos pidieron o reclamaron por WhatsApp">💬 '+(n ? n+' aviso'+(n===1?'':'s')+' de WhatsApp sin atender' : 'Avisos de WhatsApp')+'</button>';
+}
+function avPintarBoton(){
+  var el = document.getElementById("avAviso"); if(!el) return;
+  el.innerHTML = avBotonHtml();
+  var b = document.getElementById("avBtn"); if(b) b.onclick = function(){ STATE.view = "avisos"; render(); };
+}
+function avMarcar(id, atendido){
+  if(!AV.db) return Promise.resolve(false);
+  return AV.db.doc("avisos/"+id).update({ atendido:atendido }).then(function(){ return true; }, function(err){
+    AV.error = "No se pudo guardar"+(err && err.code ? " ("+err.code+")" : "")+": revisa que tengas acceso de colaborador."; avRedibujar(); return false; });
+}
+function avFechaTexto(a){ return a.recibido ? a.recibido.slice(8,10)+"-"+CB_MESES[+a.recibido.slice(5,7)-1].slice(0,3)+" "+a.recibido.slice(11) : "sin hora"; }
+function renderAvisos(){
+  avIniciar();
+  if(!AV.de) AV.de = cbTexto(leerPrefs().conciliacionDe, 60);
+  var crumb = '<div class="crumb"><button id="backBtnAv">← Menú</button><span>/</span><span>Avisos de WhatsApp</span></div>';
+  var fin = function(h){ app.innerHTML = headerHtml() + crumb + h; document.getElementById("backBtnAv").onclick = function(){ STATE.view = "menu"; render(); }; };
+  var cab = '<h3><span class="tag">WHATSAPP</span> Avisos de los contactos</h3>';
+  if(AV.estado==="local") return fin('<div class="stage">'+cab+'<p class="desc">Los avisos viven en la base compartida de la página, que existe solo dentro de claude.ai.</p></div>');
+  if(!AV.listo) return fin('<div class="stage">'+cab+'<p class="desc">'+esc(AV.error || "Conectando con la base compartida…")+'</p></div>');
+  var grupos = avAgrupar(AV.docs), n = avPendientes();
+  var atendidos = AV.docs.filter(function(a){ return a.atendido; }).sort(function(a, b){ return b.atendido.ts - a.atendido.ts; });
+  var h = '<div class="stage">'+cab +
+    '<p class="desc">Lo que los contactos pidieron, reclamaron o avisaron por el WhatsApp de la oficina. Lo deja la revisión automática de cada hora; la Bitácora lo lee desde aquí. Es solo texto: nada se hace solo. Cuando algo queda resuelto, márcalo «Atendido».</p>' +
+    (AV.error ? '<div class="pp-error">'+esc(AV.error)+'</div>' : '') +
+    '<div class="pp-filtros"><input class="cg-inp" id="avDe" placeholder="Tu nombre" title="Queda anotado en lo que marques como atendido" value="'+esc(AV.de)+'" style="flex:0 1 260px"></div>' +
+    (n ? '<div class="cg-note"><b>'+n+'</b> sin atender, de '+grupos.length+' contacto'+(grupos.length===1?'':'s')+'.</div>' : '<div class="empty-skip">No hay avisos sin atender.</div>') +
+    grupos.map(function(g){
+      return '<div style="border-top:1px solid var(--line);padding:12px 0"><b>'+esc(g.contacto)+'</b> <span class="cg-note">· '+g.avisos.length+' sin atender</span>' +
+        g.avisos.map(function(a){
+          return '<div style="display:flex;gap:10px;align-items:flex-start;margin-top:8px"><div style="flex:1"><span class="cg-note">'+esc(avFechaTexto(a))+(a.veces>1 ? ' · '+a.veces+' veces'+(a.hasta ? ' hasta las '+esc(a.hasta.slice(11)) : '') : '')+'</span><div>«'+esc(a.texto)+'»</div></div>' +
+            '<button class="btn-export" data-av-ok="'+esc(a.id)+'">Atendido</button></div>';
+        }).join("") + '</div>';
+    }).join("") + '</div>' +
+    '<div class="stage"><h3 style="cursor:pointer" id="avVerAt"><span class="tag">ATENDIDOS</span> '+atendidos.length+' en los últimos '+AV_DIAS+' días '+(AV.verAtendidos ? '▾' : '▸')+'</h3>' +
+    (AV.verAtendidos ? (atendidos.length ? atendidos.map(function(a){
+      var d = new Date(a.atendido.ts), f = d.getDate()+"-"+CB_MESES[d.getMonth()].slice(0,3);
+      return '<div style="display:flex;gap:10px;align-items:flex-start;border-top:1px solid var(--line);padding:8px 0;opacity:.75"><div style="flex:1"><span class="cg-note">'+esc(a.contacto)+' · '+esc(avFechaTexto(a))+' · atendido el '+esc(f)+(a.atendido.por ? ' por '+esc(a.atendido.por) : '')+'</span><div>«'+esc(a.texto)+'»</div>'+(a.atendido.nota ? '<div class="cg-note">'+esc(a.atendido.nota)+'</div>' : '')+'</div>' +
+        '<button class="btn-export" data-av-des="'+esc(a.id)+'">Deshacer</button></div>';
+    }).join("") : '<div class="empty-skip">Nada atendido todavía.</div>') : '') + '</div>';
+  fin(h);
+  var inp = document.getElementById("avDe");
+  if(inp) inp.onchange = function(){ AV.de = cbTexto(inp.value, 60); guardarPref("conciliacionDe", AV.de); };
+  var bv = document.getElementById("avVerAt"); if(bv) bv.onclick = function(){ AV.verAtendidos = !AV.verAtendidos; renderAvisos(); };
+  Array.prototype.forEach.call(app.querySelectorAll ? app.querySelectorAll("[data-av-ok]") : [], function(b){
+    b.onclick = function(){ b.disabled = true; avMarcar(b.getAttribute("data-av-ok"), { por:AV.de || "", ts:Date.now(), nota:"" }); };
+  });
+  Array.prototype.forEach.call(app.querySelectorAll ? app.querySelectorAll("[data-av-des]") : [], function(b){
+    b.onclick = function(){ b.disabled = true; avMarcar(b.getAttribute("data-av-des"), null); };
+  });
+}
 function render(){ renderVista(); hsPintar(); }
 function renderVista(){
   if(STATE.view==="menu") return renderMenu();
@@ -12689,6 +12796,7 @@ function renderVista(){
   if(STATE.view==="planillas") return renderPlanillas();
   if(STATE.view==="liquidaciones") return renderLiquidaciones();
   if(STATE.view==="reembolsos") return renderReembolsos();
+  if(STATE.view==="avisos") return renderAvisos();
   if(STATE.view==="archivo"){ ARC.items = null; ARC.ok = ""; return renderArchivo(); }
 }
 
@@ -12711,13 +12819,14 @@ function renderMenu(){
       '<div class="greet">'+greeting+'</div>' +
       '<h2 class="hero-title">¿Qué cuadramos hoy?</h2>' +
       '<p class="hero-sub">Elige un módulo, sube tu Excel y te ayudo a encontrar las diferencias. Cada revisión es tuya y se borra al cerrar. ✨</p>' +
-      '<div class="pp-acciones" style="margin-top:14px"><button class="btn-run" id="btnArchivo" title="Planillas, facturas, registro de pagos y estados de cuenta, en carpetas por empresa">⬇ Bajar a la PC</button><span id="arcAviso">'+arcAvisoHtml()+'</span></div>' +
+      '<div class="pp-acciones" style="margin-top:14px"><button class="btn-run" id="btnArchivo" title="Planillas, facturas, registro de pagos y estados de cuenta, en carpetas por empresa">⬇ Bajar a la PC</button><span id="arcAviso">'+arcAvisoHtml()+'</span><span id="avAviso">'+avBotonHtml()+'</span></div>' +
     '</div>' +
     '<div id="modulesMenu"></div>' +
     '<div class="note-banner"><span class="ico">🔒</span><span class="txt">Nada se guarda en tu computadora. Al cerrar la pestaña, la sesión se descarta por completo.</span></div>';
   var menu = document.getElementById("modulesMenu");
   var ba = document.getElementById("btnArchivo"); if(ba) ba.onclick = function(){ STATE.view = "archivo"; render(); };
   arcPintarAviso(); arcVigilar();
+  avPintarBoton(); avIniciar();
   // Color del tag según tipo de módulo (rosado = conciliatorio de 2+ fuentes, morado = revisión de pendientes de 1 sola fuente),
   // no según si ya está construido — el estado construido/pendiente se refleja solo en la opacidad de la tarjeta.
   var TAG_CONCILIATORIO = {bg:"var(--brand-light)", color:"var(--brand-dark)"};

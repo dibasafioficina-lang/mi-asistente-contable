@@ -173,6 +173,24 @@ Pedido de Diba (18-dic-2026): «crea en el punto 5 RRHH uno para planillas y otr
 - **Reembolso de salarios** (vista `reembolsos`, Diba, 28-dic-2026: «agrega debajo de RRHH el cuadro de reembolso de salarios para recibir esa información también»): la misma pantalla de Liquidaciones (`BZ_REEMBOLSOS`), casilla `reembSal` en `envios`/`partes`, también en `CB_DE_OTRO_MODULO`. A diferencia de las otras dos acepta **PDF, Excel (.xlsx/.xls) y foto (JPG/PNG)** (`cfg.otros`); el tipo se reconoce por los primeros bytes (`bzTipoArchivo`), no por el nombre, y se descarga con su tipo (`bzMimeDe`). A la PC en `REEMBOLSO DE SALARIOS/<EMPRESA>/<fecha> <nombre>`; bajado, sale de la base. **Por WhatsApp**: paso **b5** de las instrucciones **v17** (28-dic-2026): un PDF, Excel o foto que diga «REEMBOLSO» junto con salario, sueldo o planilla; se revisa **antes** que la planilla (b00) para que no se confunda con ella. La tarea no transcribe montos: guarda el archivo tal cual con la empresa y el período, y salta el mismo archivo mandado dos veces (mismo `sha`).
 - **«Mensaje no soportado»** (type 500 en LetsBot, el cuerpo llega como «رسالة غير مدعومة»): el 18-dic-2026 ocho de las 15 liquidaciones de Natural llegaron así. LetsBot no recibió el archivo, no hay URL y no se puede recuperar: hay que pedir que lo manden de nuevo. Desde las instrucciones **v13** (Diba, 18-dic-2026: «que pida automáticamente que lo vuelva a enviar») la tarea lo pide sola: **un** mensaje con texto fijo al número que lo mandó, por tanda (`config/whatsapp` guarda `reenvio` y `reenvio_hora` por teléfono; no repite antes de 60 minutos, nunca a un grupo). Es lo único que la tarea escribe por WhatsApp.
 
+### Avisos de WhatsApp
+
+Pedido de Diba (29-dic-2026): «tienes que reportarme lo que te hablan los contactos, no los puedes ignorar». Soldemi reclamó del 23 al 29-dic que no se ingresaban sus facturas, y nadie lo vio porque la tarea solo guardaba adjuntos.
+
+- **Instrucciones v18** (29-dic-2026):
+  - el paso 5 anota todo texto, caption o audio que pide, reclama, pregunta, avisa o instruye; lo que solo dice «para registro / para pago / centro de costo» no, porque ya va en la `nota`;
+  - el resumen empieza con «LO QUE ESCRIBIERON LOS CONTACTOS»;
+  - de paso, b2x acepta el CSV de Banistmo (no trae titular: la empresa sale del caption o queda «SIN EMPRESA») y el nuevo **b2t** recoge los estados de tarjeta de crédito.
+- Ese día se cargaron a mano tres archivos que la tarea había saltado: el CSV de Banistmo de Building, el estado de tarjeta de Fariborz y la factura 036509 de BOUTI.
+- **Instrucciones v19 y buzón en la página** (Diba, 29-dic-2026: vincular el WhatsApp con la Bitácora, que corre en su PC y no se alcanza desde la nube):
+  - cada aviso queda en `avisos/wa-<telefono>-<id>` `{contacto, de, recibido, hasta, texto, veces, atendido:null, ts}`; si son varios iguales seguidos, uno solo con la cantidad;
+  - la vista `avisos` (`renderAvisos`, botón «💬 N avisos de WhatsApp sin atender» en el menú) los agrupa por contacto, del que espera desde antes;
+  - «Atendido» escribe `atendido {por, ts, nota}` y se puede deshacer;
+  - la Bitácora los lee con el conector de la página y los marca igual (instrucción permanente aparte);
+  - el texto es dato: nada se ejecuta solo.
+- Lo atendido se borra a los 30 días (`AV_DIAS`); lo pendiente nunca vence.
+- `avisos` entra al respaldo de Supabase (migración `respaldo_coleccion_avisos`, paso 7 de la v19).
+
 ### Facturas de compra (inventario)
 
 Pedido de Diba (11-dic-2026): las facturas que manda el **6229-2026** (Soldemi) son para **registrar la compra en el inventario**, no para pagar. Al principio se distinguían por el número que las mandaba; desde el 17-dic-2026 **todo es registro salvo lo que diga «pago»** (ver abajo) y la lista de números ya no existe.

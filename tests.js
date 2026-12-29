@@ -6739,6 +6739,47 @@ testAsync("historial de descargas: lo de más de 30 días se borra de la base y 
   eq(hsVencido({ ts: ahora - 30*dia + 1000 }, ahora), false); eq(hsVencido({ ts: 0 }, ahora), true);
   delete global.claude; HS.iniciada = false; HS.db = null; HS.docs = []; HS.listo = false; HS.borrando = {};
 });
+// Diba (29-dic-2026): «tienes que reportarme lo que te hablan los contactos, no los puedes ignorar», y que la
+// Bitácora lo vea. La tarea deja cada pedido o reclamo en `avisos`; la página los lista y se marcan atendidos.
+test("avisos de WhatsApp: solo texto, validados, y los atendidos se borran a los 30 días", () => {
+  const ok = avValido("wa-50762292026-2690", { contacto:"Soldemi", de:"507-6229", recibido:"2026-12-29 09:07", hasta:"2026-12-29 09:27",
+    texto:"Esta tampoco <script>", veces:20, ts:5 });
+  eq(ok.texto, "Esta tampoco script", "sin etiquetas"); eq(ok.veces, 20); eq(ok.de, "5076229"); eq(ok.atendido, null);
+  eq(avValido("../config", { texto:"x" }), null, "id sin forma");
+  eq(avValido("wa-50762292026-2690", { texto:"   " }), null, "sin texto no entra");
+  eq(avValido("wa-50762292026-2690", { texto:"x", recibido:"ayer", veces:9999 }).recibido, "");
+  eq(avValido("wa-50762292026-2690", { texto:"x", veces:9999 }).veces, 500);
+  eq(avValido("wa-50762292026-2690", { texto:"x", atendido:{ ts:"hoy" } }).atendido, null, "una marca sin fecha no cuenta como atendido");
+  const dia = 86400000, ahora = Date.now();
+  eq(avVencido({ atendido:null }, ahora), false, "lo pendiente nunca vence");
+  eq(avVencido({ atendido:{ ts: ahora - 31*dia } }, ahora), true);
+  eq(avVencido({ atendido:{ ts: ahora - 29*dia } }, ahora), false);
+});
+test("avisos de WhatsApp: pendientes por contacto, primero el que espera desde antes", () => {
+  const l = [
+    avValido("wa-1111111-3", { contacto:"Building", texto:"falta factura", recibido:"2026-12-28 10:00" }),
+    avValido("wa-2222222-1", { contacto:"Soldemi", texto:"De ayer no has subido nada", recibido:"2026-12-24 08:00" }),
+    avValido("wa-2222222-2", { contacto:"Soldemi", texto:"Esta tampoco", recibido:"2026-12-29 09:07" }),
+    avValido("wa-1111111-4", { contacto:"Building", texto:"ya", recibido:"2026-12-20 10:00", atendido:{ ts:1, por:"Diba" } })];
+  const g = avAgrupar(l);
+  eq(g.map(x => x.contacto + ":" + x.avisos.length).join(), "Soldemi:2,Building:1", "lo atendido no cuenta");
+  eq(g[0].avisos[0].texto, "De ayer no has subido nada");
+});
+testAsync("avisos de WhatsApp: la vista lista lo pendiente y «Atendido» escribe quién y cuándo", async () => {
+  const esc = []; let alLlegar = null;
+  const db = { doc: r => ({ update: d => { esc.push([r, d]); return Promise.resolve(); }, delete: () => Promise.resolve() }),
+    collection: () => ({ onSnapshot(f){ alLlegar = f; } }) };
+  global.claude = { use: () => Promise.resolve(db) };
+  AV.iniciada = false; AV.db = null; AV.docs = []; AV.listo = false; AV.estado = "";
+  STATE.view = "avisos"; renderAvisos(); await ppTic();
+  alLlegar({ docs:[{ id:"wa-2222222-2", data:() => ({ contacto:"Soldemi", texto:"Esta tampoco", recibido:"2026-12-29 09:07", veces:3 }) }] });
+  eq(/Esta tampoco/.test(app.innerHTML), true); eq(/3 veces/.test(app.innerHTML), true); eq(avPendientes(), 1);
+  AV.de = "Ana";
+  eq(await avMarcar("wa-2222222-2", { por:AV.de, ts:7, nota:"" }), true);
+  eq(esc[0][0], "avisos/wa-2222222-2"); eq(esc[0][1].atendido.por, "Ana");
+  eq(/1 aviso de WhatsApp sin atender/.test(avBotonHtml()), true);
+  delete global.claude; AV.iniciada = false; AV.db = null; AV.docs = []; AV.listo = false; STATE.view = "menu";
+});
 testAsync("historial de descargas: se anota solo si la descarga se entregó, con los nombres de adentro del ZIP", async () => {
   const esc = [];
   const db = { doc: r => ({ set: d => { esc.push([r, d]); return Promise.resolve(); } }), collection: () => ({ onSnapshot(){} }) };
